@@ -338,7 +338,7 @@ jobs:
             printf -- '- **Linux**: `x86_64-unknown-linux-gnu` / `aarch64-unknown-linux-gnu`\n'
             printf -- '- **Windows**: `x86_64-pc-windows-msvc.zip` (builds, runtime untested)\n'
             printf -- '- **Desktop app (devq-live)**: `devq-live-%s-<target>.tar.gz` on macOS, `devq-live-%s-<target>.deb` on Linux\n\n' "$VERSION" "$VERSION"
-            printf 'Or from source: `cargo install --git https://github.com/mikepenz/agent-device-orchestrator --tag %s --locked`\n\n' "$GITHUB_REF_NAME"
+            printf 'Or from source: `cargo install --git https://github.com/mikepenz/agent-device-orchestrator --tag %s --locked devq`\n\n' "$GITHUB_REF_NAME"
             if [ "$SIGNED" = "true" ]; then
               printf 'The macOS binaries are signed with a Developer ID certificate and notarized by Apple.\n\n'
             else

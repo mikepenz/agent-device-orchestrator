@@ -10,6 +10,9 @@ const SYNC_THROTTLE_MS: i64 = 3_000;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub pool: PoolCfg,
+    /// `[live]` from before the devq-live app (≤0.2.x). Accepted and ignored so old configs keep working.
+    #[allow(dead_code)]
+    live: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -267,8 +270,16 @@ R5CT1234ABC            unauthorized transport_id:2\n\
     }
 
     #[test]
+    fn legacy_live_section_is_ignored() {
+        let cfg: Config = toml::from_str("[pool]\nexclude=[\"x\"]\n[live]\nport = 47878\n").unwrap();
+        assert_eq!(cfg.pool.exclude, ["x"]);
+        assert!(toml::from_str::<Config>("[bogus]\n").is_err()); // other unknown sections still fail
+    }
+
+    #[test]
     fn visible_and_filter() {
-        let cfg = Config { pool: PoolCfg { include: vec![], exclude: vec!["x".into()], statics: vec!["rig".into()] } };
+        let cfg =
+            Config { pool: PoolCfg { include: vec![], exclude: vec!["x".into()], statics: vec!["rig".into()] }, ..Default::default() };
         assert!(visible(&cfg, "emulator-1") && visible(&cfg, "rig") && !visible(&cfg, "x"));
         let mut st = serde_json::json!({"devices":[{"serial":"x"},{"serial":"rig"}],"per_device":[{"serial":"x"}]});
         filter_state(&mut st, &cfg);

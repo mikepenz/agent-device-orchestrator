@@ -36,7 +36,7 @@
 1. Install.
 
    ```sh
-   cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked
+   cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq
    ```
 
 2. Teach your agents to use it.
@@ -96,7 +96,7 @@ brew install mikepenz/tap/devq
 Prebuilt archives for macOS, Linux and Windows are on the [releases page](https://github.com/mikepenz/agent-device-orchestrator/releases) (with `CHECKSUMS-SHA256.txt`). Or build it:
 
 ```sh
-cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked
+cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq
 # or, from a checkout:
 cargo install --path .
 ```

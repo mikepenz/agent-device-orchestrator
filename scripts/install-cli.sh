@@ -18,7 +18,7 @@ line="export PATH=\"$BIN:\$PATH\""
 have=$(PATH="$BIN:$PATH" devq --version 2>/dev/null | awk '{print $2}')
 [ "$have" = "$VERSION" ] && exit 0
 
-hint() { echo "devq plugin: $1. Install manually: cargo install --git https://github.com/$REPO --tag v$VERSION --locked" >&2; exit 0; }
+hint() { echo "devq plugin: $1. Install manually: cargo install --git https://github.com/$REPO --tag v$VERSION --locked devq" >&2; exit 0; }
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)                  target=aarch64-apple-darwin ;;

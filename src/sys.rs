@@ -14,19 +14,6 @@ pub fn home_dir() -> Result<PathBuf, String> {
     h.map(PathBuf::from).ok_or_else(|| "HOME is not set; set it or DEVQ_HOME".to_string())
 }
 
-/// Opens `url` in the default browser; on failure prints it instead.
-pub fn open_url(url: &str) {
-    #[cfg(target_os = "macos")]
-    let r = Command::new("open").arg(url).spawn();
-    #[cfg(windows)]
-    let r = Command::new("cmd").args(["/C", "start", "", url]).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let r = Command::new("xdg-open").arg(url).spawn();
-    if r.is_err() {
-        println!("open this URL in a browser: {url}");
-    }
-}
-
 #[cfg(unix)]
 mod imp {
     use super::*;
@@ -43,6 +30,24 @@ mod imp {
     /// Own process group so a terminal Ctrl-C reaches only devq, which forwards it to the group.
     pub fn prepare_grouped(c: &mut Command) {
         c.process_group(0);
+        // If devq is SIGKILLed before it records the group (set_child_pgid), nothing can reap the child
+        // later; the kernel kills it with us instead. Linux only: other unixes have no PDEATHSIG.
+        #[cfg(target_os = "linux")]
+        {
+            let parent = std::process::id() as libc::pid_t;
+            // SAFETY: prctl and getppid are async-signal-safe, as pre_exec requires.
+            unsafe {
+                c.pre_exec(move || {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                    // The parent may have died before the prctl above: the signal would never come.
+                    if libc::getppid() != parent {
+                        return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+                        // no allocation after fork
+                    }
+                    Ok(())
+                });
+            }
+        }
     }
 
     /// Signals process group `g` if it is sane (> 1, not our own) and exists; `sig` 0 just probes.

@@ -5,7 +5,7 @@
 <ul>
   <li>The state lives in <code>$DEVQ_HOME/devq.db</code> (default <code>~/.devq</code>), in WAL mode.</li>
   <li>A tick under the database lock reaps timeouts, orphaned pids and abandoned waiters, then hands free devices to the oldest compatible request.</li>
-  <li><code>devq live</code> is the same binary serving an embedded page. There is no separate daemon.</li>
+  <li>The <code>devq-live</code> app reads the same database. There is no daemon.</li>
 </ul>
 <p>Waiting is polling. A ticket that is not polled for 8s is skipped when devices are handed out, and one not polled for 30s ends as <code>abandoned</code>.</p>
 
@@ -19,7 +19,7 @@
 <h2 id="platforms">Platforms</h2>
 <ul>
   <li><b>macOS</b> is the primary, fully tested platform.</li>
-  <li><b>Linux</b> is tested in a Linux container without a device, plus CI on Ubuntu. <code>devq service</code> is macOS-only; run <code>devq live</code> from a systemd user unit instead.</li>
+  <li><b>Linux</b> is tested in a Linux container without a device, plus CI on Ubuntu.</li>
   <li><b>Windows</b> is compile-checked only. Commands are force-killed with no grace period, and grandchildren of an exited leader are not killed.</li>
 </ul>
 

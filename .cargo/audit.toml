@@ -1,0 +1,15 @@
+# cargo-audit policy. `cargo audit --deny warnings` runs in CI (.github/workflows/ci.yml).
+# Every ignore needs a written rationale and a revisit date.
+[advisories]
+ignore = [
+    # chrono unmaintained. Transitive of tauri-utils (devq-live only); no upgrade path on our side.
+    # Revisit 2027-03-03: drop once tauri moves off chrono.
+    "RUSTSEC-2026-0543",
+    # proc-macro-error unmaintained. Build-time macro dependency of the Tauri Linux (GTK) stack only.
+    # Revisit 2027-03-03.
+    "RUSTSEC-2024-0370",
+    # glib 0.18 VariantStrIter unsound. GTK3 bindings pulled by tauri/wry on Linux; devq-live never
+    # touches glib::VariantStrIter. Fixed only in glib 0.20+, which wry 0.5x does not use.
+    # Revisit 2027-03-03.
+    "RUSTSEC-2024-0429",
+]

@@ -5,8 +5,7 @@
 <pre><code>devq devices                      # what the pool contains
 devq run --agent me --purpose "instrumented tests" -- ./gradlew connectedDebugAndroidTest
 devq request --agent me --purpose "manual poking"   # prints "&lt;slot&gt; &lt;serial&gt;"
-devq release 2                                      # give the slot back
-devq live --open                  # dashboard in the browser</code></pre>
+devq release 2                                      # give the slot back</code></pre>
 <p><code>devq run</code> sets <code>ANDROID_SERIAL</code>, <code>DEVQ_DEVICE</code> and <code>DEVQ_SLOT</code> for the command, so use <code>adb -s "$ANDROID_SERIAL"</code> and never "whatever is attached".</p>
 
 <h2 id="flags">Slot flags</h2>
@@ -30,8 +29,6 @@ devq live --open                  # dashboard in the browser</code></pre>
   <tr><td><code>devq run -- &lt;CMD&gt;</code></td><td>Acquire, run, release. Exits with the command's exit code.</td></tr>
   <tr><td><code>devq status</code></td><td>Devices, holders and queue. <code>--json</code> available.</td></tr>
   <tr><td><code>devq devices</code></td><td>Pool contents: serial, kind, state, model.</td></tr>
-  <tr><td><code>devq live</code></td><td>Web dashboard. <code>--port</code> (47878), <code>--open</code>.</td></tr>
-  <tr><td><code>devq service</code></td><td>Run <code>devq live</code> as a macOS launchd service.</td></tr>
   <tr><td><code>devq skills</code></td><td>Install and manage the bundled agent skill.</td></tr>
   <tr><td><code>devq hook</code></td><td>Optional guardrail against raw adb.</td></tr>
 </table>

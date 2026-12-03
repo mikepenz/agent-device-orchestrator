@@ -1,13 +1,9 @@
-mod db;
 mod hook;
-mod live;
-mod pool;
-mod service;
 mod skills;
-mod sys;
 
 use clap::{Args, Parser, Subcommand};
 use db::{now_ms, Res, Slot};
+use devq::{db, pool, sys};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
@@ -120,20 +116,6 @@ enum Cmd {
         /// Print a JSON array
         #[arg(long)]
         json: bool,
-    },
-    /// Serve the live dashboard on 127.0.0.1
-    Live {
-        /// Port to listen on
-        #[arg(long, env = "DEVQ_PORT")]
-        port: Option<u16>,
-        /// Open the dashboard in the default browser
-        #[arg(long)]
-        open: bool,
-    },
-    /// Run `devq live` as a macOS launchd service (starts at login, restarts on crash)
-    Service {
-        #[command(subcommand)]
-        cmd: service::ServiceCmd,
     },
     /// Install and manage the bundled agent skill (Claude Code `SKILL.md`)
     Skills {
@@ -326,13 +308,9 @@ fn fmt_dur(ms: i64) -> String {
 
 fn status(json: bool) -> Res<()> {
     let home = pool::devq_home();
-    let cfg = pool::load_config(&home)?;
     let mut conn = db::open(&home)?;
     let now = now_ms();
-    pool::sync(&mut conn, now, &cfg)?;
-    db::immediate(&mut conn, |c| db::tick(c, now))?;
-    let mut st = db::state_json(&conn, now, 3600)?;
-    pool::filter_state(&mut st, &cfg);
+    let st = pool::snapshot(&mut conn, &home, 3600)?;
     if json {
         println!("{st}");
         return Ok(());
@@ -418,8 +396,6 @@ fn go(cli: Cli) -> Res<i32> {
         Cmd::Run { slot, cmd } => run(slot, cmd, &Sigs::new()),
         Cmd::Status { json } => status(json).map(|_| 0),
         Cmd::Devices { json } => devices(json).map(|_| 0),
-        Cmd::Live { port, open } => live::serve(pool::live_port(port)?, open).map(|_| 0),
-        Cmd::Service { cmd } => service::run(cmd),
         Cmd::Hook { strict, cmd } => hook::run(strict, cmd, sys::home_dir().ok().as_deref(), &std::env::current_dir()?),
         Cmd::Skills { cmd } => {
             let home = sys::home_dir().ok();

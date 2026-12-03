@@ -25,7 +25,7 @@ A phase is done only when every acceptance check below passes and is reported wi
 - `devq release <id>`: exit 0. Cancels the slot if waiting, releases it if active. Exit 1 if the id is unknown or already done.
 - `devq run [slot flags] -- <cmd...>`: acquires a device and sets `ANDROID_SERIAL`, `DEVQ_DEVICE`, and `DEVQ_SLOT` for the child. Exits with the child's exit code. Forwards SIGINT/SIGTERM to the child. When `--max` elapses it sends SIGTERM, then SIGKILL 5s later.
 - `devq status [--json]`, `devq devices [--json]`.
-- `devq live [--port 7878] [--open]`: serves on 127.0.0.1 only.
+- Dashboard: no CLI command. `devq live` and `devq service` were removed; the separate `devq-live` Tauri app (`src-tauri/`) reads the database directly.
 
 ### `GET /api/state?window=<secs, default 3600>`
 
@@ -94,7 +94,9 @@ Deliverables:
 | D.6 | Run log (user feedback) | past and active slots, newest first, filterable by agent, device and outcome, searchable; clicking a row or timeline bar shows every field plus a requested→granted→released mini timeline |
 | D.7 | Visual pass (user feedback) | `frontend-design` + `unslop` applied; minimal and modern, no generic "AI dashboard" look (gradients, glows, pill overload, heavy cards) |
 
-## Phase 3: live server (`src/live.rs`, `src/live.html` ← `design/live.html`)
+## Phase 3: live server (historical)
+
+Superseded: `devq live` and `src/live.rs` are gone. The page (`design/live.html`) is now shown by the `devq-live` app. The checks below describe the old server.
 
 | # | Acceptance check | Measure |
 |---|---|---|
@@ -152,44 +154,15 @@ Acceptance:
 - e2e: after `add`, a fresh `claude` session lists the `devq` skill.
 - `add` prints a warning when the `devq` binary is not on PATH.
 
-## Phase 7: start it like a Mac app
+## Phase 7: start it like a Mac app (replaced)
 
-Status:
-- **Review PASS** and **test PASS**.
-  - Port 7892 test: plist valid per `plutil`, the 7 routes return correct content types, a bad Host gets 403.
-  - KeepAlive respawned the server 1s after `kill -9`.
-  - In Chrome the service worker was activated and the manifest was valid.
-  - Uninstall is idempotent and nothing is left behind.
-- **DONE.** All follow-ups are fixed and verified on port 7891: reinstall while loaded, `restart` changes the pid, `kill -9` respawns, uninstall twice, and no LaunchAgent is left behind (orchestrator confirmed). 29 tests. The follow-ups were:
-  - wait for bootout before bootstrap on reinstall
-  - stop canonicalizing the exe path (Homebrew upgrades)
-  - add `service restart`
-  - absolute paths in the plist
-  - probe the port after install
-  - service worker caches only `r.ok` responses
-  - gate service.rs for Windows
-
-The page only works while `devq live` is running. The aim is therefore to (1) keep the server running and (2) give the page its own window and Dock icon.
-
-1. `devq service install | uninstall | status`:
-   - Writes `~/Library/LaunchAgents/dev.devq.live.plist` (RunAtLoad, KeepAlive, fixed port 7878, logs in `~/.devq/live.log`) and runs `launchctl bootstrap gui/$UID …`.
-   - On Linux: a systemd `--user` unit (later).
-   - About 60 lines in total.
-2. PWA:
-   - `/manifest.webmanifest`: name, `display: standalone`, theme colours, and a 512px SVG/PNG icon embedded in the binary.
-   - A `<link rel="manifest">` in the page.
-   - A minimal service worker that only caches the app shell. Data is always fetched live.
-   - Installing it gives a Dock app with its own window: Chrome via "Install devq live…", Safari via "Add to Dock". The Host check already allows `127.0.0.1:7878`.
-   - About 40 lines plus an icon.
-3. Not doing: a Tauri/wry native wrapper. It brings a large dependency tree, code signing and notarization, and gives nothing beyond what a PWA window already provides. Revisit if menu-bar status or native notifications become needed.
-
-Acceptance: after `devq service install`, a reboot or logout keeps `/api/state` reachable. Chrome reports the page as installable (Application → Manifest shows no errors). The installed app opens in a standalone window.
+Superseded. `devq service`, the PWA (manifest, service worker) and the `[live]` config section were removed. The dashboard is now the separate `devq-live` Tauri app (`src-tauri/`, `cargo run -p devq-live`), which reads the devq database directly. Releases carry a signed, notarized macOS `.app` (`devq-live-$VERSION-$TARGET`, aarch64 and x86_64) and Linux `.deb` packages (x86_64 and aarch64). There is no Windows app and no start-at-login option.
 
 ## Phase 8: Linux / Windows portability
 
 Status: **DONE.**
 - **Code split:** all platform code now lives in `src/sys.rs`. `libc` and `signal-hook` are unix-only dependencies, `ctrlc` and `windows-sys` are windows-only.
-- **macOS:** 33 tests pass, and `e2e.sh` and `e2e-live.sh` print ALL PASS.
+- **macOS:** 33 tests pass, and `e2e.sh` prints ALL PASS (`e2e-live.sh` has since been removed).
 - **Linux:** strict Docker build with `-D warnings` has 0 warnings, 31 tests pass, and the smoke test is ALL PASS. The smoke test now asserts the orphan count, detects missing tools, and checks empty `HOME` and `DEVQ_HOME`.
 - **Windows:** `check`, `clippy` and `check --tests` on the gnu target are clean. The runtime is untested.
 - **Review fixes (1st review FAIL, now resolved):**
@@ -311,9 +284,9 @@ Acceptance:
 
 1. Rename `ado` → `devq`, together with the PWA icon and manifest design (in parallel, no shared files).
 2. Phase 6 `devq skills`: implement → review → test.
-3. Phase 7 `devq service` + PWA, which reuses the icon and manifest: implement → review → test (Chrome install check).
+3. Phase 7 `devq service` + PWA (later replaced by the `devq-live` app).
 4. Phase 8 portability fixes from the audit: implement → review → test (Linux in Docker, `cargo check` for Windows).
-5. Final regression, then restart the user's dashboard as `devq live` (or as the launchd service).
+5. Final regression, then restart the user's dashboard.
 
 ## Status
 

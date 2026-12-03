@@ -153,6 +153,8 @@ jobs:
           out="target/$TARGET/release/bundle"
           mkdir -p dist
           if [ "$RUNNER_OS" = macOS ]; then
+            test -f "$out/macos/devq-live.app/Contents/Resources/Assets.car" \
+              || { echo "::error::devq-live.app has no Assets.car: the .icon was skipped (needs Xcode 26+ actool)"; exit 1; }
             mkdir -p "dist/$name"
             cp -R "$out/macos/devq-live.app" "dist/$name/"
             (cd dist && COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name" && rm -rf "$name")

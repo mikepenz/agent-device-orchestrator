@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "devq"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "devq-live"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "devq",
  "serde_json",

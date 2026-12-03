@@ -209,7 +209,7 @@ devq skills remove           # delete an unmodified copy (--force for edited one
 
 ### Claude Code plugin
 
-The repo is also a Claude Code plugin marketplace. The plugin ships the same skill and, on session start, installs the matching `devq` release (checksum-verified, macOS and Linux) to `~/.devq/bin` if it is missing or outdated. Updates arrive through `/plugin update`.
+The repo is also a Claude Code plugin marketplace. The plugin ships the same skill and, on session start, installs the matching `devq` release (checksum-verified, plus its build attestation when an authenticated `gh` is installed; macOS and Linux) to `~/.devq/bin` if it is missing or outdated. Updates arrive through `/plugin update`.
 
 ```
 /plugin marketplace add mikepenz/agent-device-orchestrator

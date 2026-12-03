@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Plugin SessionStart hook: make sure `devq` on PATH matches this plugin's version.
 # Downloads the release archive for this OS/arch into ~/.devq/bin, verified against
-# the release's CHECKSUMS-SHA256.txt. Never fails the session: problems print a hint.
+# the release's CHECKSUMS-SHA256.txt (and its build attestation, if gh is available). Never fails the session: problems print a hint.
 set -u
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 BIN="$HOME/.devq/bin"
@@ -40,6 +40,14 @@ curl -fsSL "$url/$name.tar.gz" -o "$tmp/$name.tar.gz" \
 want=$(awk -v f="$name.tar.gz" '$2 == f || $2 == "*" f {print $1}' "$tmp/sums")
 got=$( (sha256sum "$tmp/$name.tar.gz" 2>/dev/null || shasum -a 256 "$tmp/$name.tar.gz") | awk '{print $1}')
 [ -n "$want" ] && [ "$want" = "$got" ] || hint "checksum mismatch for $name"
+
+# The checksum only catches corruption (it ships next to the archive). With an authenticated gh, also check
+# the signed build-provenance attestation: the archive must come from this repo's release workflow.
+# A failure here is a refusal, not a skip. Without gh the checksum stays the only check.
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  gh attestation verify "$tmp/$name.tar.gz" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" >/dev/null 2>&1 \
+    || hint "attestation check failed for $name (provenance not verified, not installing)"
+fi
 
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp" || hint "could not extract $name"
 mkdir -p "$BIN" && install -m 755 "$tmp/$name/devq" "$BIN/devq" || hint "could not write $BIN/devq"

@@ -34,6 +34,7 @@ command -v curl >/dev/null || { echo "ERROR: curl is required"; exit 1; }
 # entry is deleted (see the expiry sweep below). The version it covered is past
 # the cooldown by then, so removal is the whole fix. Keep this list short.
 TEMP_ALLOW=(
+  "pin-project-lite 0.2.19 2026-12-10  # all older 0.2.x are yanked (cargo audit fails); only unyanked release; approved by maintainer"
 )
 TODAY=$(date -u +%Y-%m-%d)
 is_temp_allowed() { # args: name version

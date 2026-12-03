@@ -1,0 +1,17 @@
+[package]
+name = "devq-live"
+version = "0.2.1"
+edition = "2021"
+description = "Desktop dashboard for devq: live view of the shared device queue"
+license = "Apache-2.0"
+repository = "https://github.com/mikepenz/agent-device-orchestrator"
+publish = false
+
+# Pinned exactly, like the root crate (scripts/check-exact-pins.sh).
+[dependencies]
+devq = { path = ".." }
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+tauri = { version = "=2.12.7", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }

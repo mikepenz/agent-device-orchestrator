@@ -11,7 +11,7 @@
   Resume at once with `devq request --ticket &lt;id&gt; --wait 25s` (no `--agent`/`--purpose` needed), and repeat until it exits 0.
 - A granted request prints `&lt;slot&gt; &lt;serial&gt;`. Use that serial, and always run `devq release &lt;slot&gt;` when done.
 - Set `--expect` to a realistic duration and `--max` to the longest you can tolerate. `--max` kills the command.
-- `devq status` shows who holds what. `devq live --open` shows the dashboard.</code></pre>
+- `devq status` shows who holds what.</code></pre>
 
 <h2 id="skill">Skill</h2>
 <p>The skill teaches Claude Code agents to use <code>devq</code> correctly. It ships inside the binary, so the installed copy always matches the CLI version.</p>

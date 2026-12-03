@@ -10,20 +10,9 @@ const SYNC_THROTTLE_MS: i64 = 3_000;
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub pool: PoolCfg,
-    pub live: LiveCfg,
-}
-
-#[derive(Deserialize, Default, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct LiveCfg {
-    pub port: Option<u16>,
-}
-
-pub const DEFAULT_PORT: u16 = 47878;
-
-/// Flag or `DEVQ_PORT` (already merged by clap), then `[live] port` in config.toml, then the default.
-pub fn live_port(flag: Option<u16>) -> Res<u16> {
-    Ok(flag.or(load_config(&devq_home())?.live.port).unwrap_or(DEFAULT_PORT))
+    /// `[live]` from before the devq-live app (≤0.2.x). Accepted and ignored so old configs keep working.
+    #[allow(dead_code)]
+    live: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -35,19 +24,22 @@ pub struct PoolCfg {
     pub statics: Vec<String>,
 }
 
-/// `$DEVQ_HOME` or `~/.devq`, created if missing.
+/// `$DEVQ_HOME` or `~/.devq`, created if missing. Exits (code 2) when neither is known: CLI use only.
 pub fn devq_home() -> PathBuf {
+    try_devq_home().unwrap_or_else(|e| {
+        eprintln!("devq: {e}");
+        std::process::exit(2);
+    })
+}
+
+/// [`devq_home`] without exiting, for callers that must not die (the devq-live app).
+pub fn try_devq_home() -> Result<PathBuf, String> {
     let p = match std::env::var_os("DEVQ_HOME").filter(|h| !h.is_empty()) {
         Some(h) => PathBuf::from(h),
-        None => crate::sys::home_dir()
-            .unwrap_or_else(|e| {
-                eprintln!("devq: {e}");
-                std::process::exit(2);
-            })
-            .join(".devq"),
+        None => crate::sys::home_dir()?.join(".devq"),
     };
     let _ = std::fs::create_dir_all(&p);
-    p
+    Ok(p)
 }
 
 /// Missing file = defaults; a malformed file is an error.
@@ -149,6 +141,24 @@ fn adb_devices() -> Option<Vec<AdbDevice>> {
     // A daemon may inherit the pipe and keep it open: bounded wait, reader thread abandoned on timeout.
     let s = rx.recv_timeout(Duration::from_secs(1)).ok()?;
     ok.then(|| parse_adb(&s))
+}
+
+/// One dashboard/status snapshot: optionally syncs devices (adb), grants due requests, returns the filtered state.
+/// The devq-live app passes `sync: false` so it never spawns adb; agents' devq commands keep devices fresh.
+/// Config is read per call, so edits apply without restart.
+pub fn snapshot(conn: &mut Connection, home: &Path, window: i64, sync_adb: bool) -> Res<serde_json::Value> {
+    let cfg = load_config(home)?;
+    if sync_adb {
+        sync(conn, db::now_ms(), &cfg)?;
+    }
+    let now = db::now_ms(); // after sync (adb can be slow), right before the tx
+    let window = window.clamp(1, 604_800); // bounds write-lock time and response size
+    let mut st = db::immediate(conn, |c| {
+        db::tick(c, now)?;
+        db::state_json(c, now, window)
+    })?;
+    filter_state(&mut st, &cfg);
+    Ok(st)
 }
 
 /// Throttled (3s) adb sync. Call outside a transaction; it opens its own.
@@ -263,6 +273,13 @@ R5CT1234ABC            unauthorized transport_id:2\n\
     }
 
     #[test]
+    fn legacy_live_section_is_ignored() {
+        let cfg: Config = toml::from_str("[pool]\nexclude=[\"x\"]\n[live]\nport = 47878\n").unwrap();
+        assert_eq!(cfg.pool.exclude, ["x"]);
+        assert!(toml::from_str::<Config>("[bogus]\n").is_err()); // other unknown sections still fail
+    }
+
+    #[test]
     fn visible_and_filter() {
         let cfg =
             Config { pool: PoolCfg { include: vec![], exclude: vec!["x".into()], statics: vec!["rig".into()] }, ..Default::default() };
@@ -274,11 +291,28 @@ R5CT1234ABC            unauthorized transport_id:2\n\
     }
 
     #[test]
-    fn live_port_precedence() {
-        assert_eq!(live_port(Some(1)).unwrap(), 1);
-        let c: Config = toml::from_str("[live]\nport=9\n").unwrap();
-        assert_eq!(c.live.port, Some(9));
-        assert_eq!(Config::default().live.port, None);
+    fn snapshot_grants_queued_request() {
+        let dir = std::env::temp_dir().join(format!("devq-snap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "[pool]\nstatic=[\"rig-a\"]\n").unwrap();
+        let mut conn = db::open(&dir).unwrap();
+        let s = db::NewSlot {
+            agent: "a".into(),
+            purpose: "p".into(),
+            description: "d".into(),
+            want_device: Some("rig-a".into()), // pin: a host adb device may also be online
+            expect_secs: 60,
+            max_secs: 120,
+            holder_pid: None,
+            command: None,
+        };
+        db::enqueue(&conn, &s, db::now_ms()).unwrap();
+        let st = snapshot(&mut conn, &dir, 3600, true).unwrap();
+        let rig = st["devices"].as_array().unwrap().iter().find(|d| d["serial"] == "rig-a").unwrap();
+        assert_eq!(rig["slot"]["agent"], "a");
+        std::fs::write(dir.join("config.toml"), "[pool]\nexcluded=[\"a\"]\n").unwrap();
+        assert!(snapshot(&mut conn, &dir, 3600, true).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

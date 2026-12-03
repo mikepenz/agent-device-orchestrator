@@ -14,11 +14,11 @@ GROUPS = [
     ("Dashboard", [("dashboard", "Live dashboard")]),
 ]
 DESC = {
-    "index": "devq: a fair queue for shared Android devices between AI agents. One binary, no daemon, a live dashboard.",
+    "index": "devq: a fair queue for shared Android devices between AI agents. One binary, no daemon, a live dashboard app.",
     "how-it-works": "How devq coordinates agents through one SQLite file, and where it runs.",
     "commands": "devq commands, slot flags, exit codes and config.",
     "agents": "Teach agents to use devq: instructions, the bundled skill and the enforcement hook.",
-    "dashboard": "devq live: the local dashboard, running it as a Mac app, and querying the database.",
+    "dashboard": "The devq-live desktop app, where to download it, and querying the database.",
 }
 CUR = ' aria-current="page"'
 pages = [p for _, g in GROUPS for p in g]

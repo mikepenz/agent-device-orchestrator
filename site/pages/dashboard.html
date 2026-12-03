@@ -1,21 +1,17 @@
 <h1>Live dashboard</h1>
-<p class="lead">A local page for devices, queue, timeline and the run log.</p>
+<p class="lead">A desktop app for devices, queue, timeline and the run log.</p>
 
 <figure class="shot">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/dashboard-dark.png">
-    <img src="art/dashboard-light.png" width="3200" height="2600" alt="devq live: three devices with holders and progress bars, a two-entry queue, a one-hour timeline, stats and the run log">
+    <img src="art/dashboard-light.png" width="3200" height="2600" alt="devq-live: three devices with holders and progress bars, a two-entry queue, a one-hour timeline, stats and the run log">
   </picture>
 </figure>
 
-<h2 id="server">Server</h2>
-<p><code>devq live</code> serves on 127.0.0.1 only and returns 403 unless the <code>Host</code> header is <code>127.0.0.1:&lt;port&gt;</code> or <code>localhost:&lt;port&gt;</code> (DNS rebinding guard). <code>GET /</code> is the page, <code>GET /api/state?window=&lt;secs&gt;</code> returns JSON. Append <code>?mock=1</code> for the built-in simulator.</p>
-<p>The page shows Devices, Queue, Timeline (1h, 6h, 24h), a stat strip, the Runs log, and per-device and per-agent tables. Blocked hook attempts appear too.</p>
-
-<h2 id="mac-app">Run it as a Mac app</h2>
-<pre><code>cargo install --path .      # a stable binary path for launchd
-devq service install        # LaunchAgent: starts at login, restarts on crash (--port, default 47878)</code></pre>
-<p>Open <code>http://127.0.0.1:47878/</code> and install the page: Chrome menu, "Install devq live", or Safari, File, "Add to Dock". <code>devq service status</code> shows the launchd state, <code>restart</code> after upgrading the binary, <code>uninstall</code> removes it. Logs go to <code>~/.devq/live.log</code>. macOS only; elsewhere run <code>devq live</code> under systemd <code>--user</code>.</p>
+<h2 id="app">The devq-live app</h2>
+<p><code>devq-live</code> is a separate desktop app. It reads the same database directly, so it needs no server or port.</p>
+<p>Download it from the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases">releases page</a>: a signed and notarized <code>devq-live-&lt;version&gt;-&lt;target&gt;</code> archive with <code>devq-live.app</code> (macOS, <code>aarch64-apple-darwin</code> or <code>x86_64-apple-darwin</code>), or a <code>devq-live-&lt;version&gt;-&lt;target&gt;.deb</code> (Linux, <code>x86_64-unknown-linux-gnu</code> or <code>aarch64-unknown-linux-gnu</code>). There is no Windows app and no start-at-login option. From a checkout, run <code>cargo run -p devq-live</code>.</p>
+<p>The app shows Devices, Queue, Timeline (1h, 6h, 24h), a stat strip, the Runs log, and per-device and per-agent tables. Blocked hook attempts appear too.</p>
 
 <h2 id="sql">Query the database</h2>
 <p>The database is plain SQLite. Hold time per agent:</p>

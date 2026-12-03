@@ -225,8 +225,10 @@ body.dopen .drawer{transform:none;visibility:visible}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:0s!important}}
 @media (max-width:520px){.tile .tv{font-size:26px;line-height:36px}.tile{height:96px}.more{height:72px}.lane,.axis{grid-template-columns:88px minmax(0,1fr);gap:8px}.ll .mono{font-size:11px}.ll small{display:none}.ll{justify-content:center}}
 
+/* column widths live here, not in style="" attributes: the app's CSP blocks inline style attributes */
+.cw-dev col:nth-child(1){width:34%}.cw-dev col:nth-child(2){width:16%}.cw-dev col:nth-child(3){width:20%}.cw-dev col:nth-child(4){width:30%}
+.cw-ag col:nth-child(1){width:28%}.cw-ag col:nth-child(2){width:14%}.cw-ag col:nth-child(3){width:20%}.cw-ag col:nth-child(4){width:22%}.cw-ag col:nth-child(5){width:16%}
 </style>
-<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/icon-512.png">
@@ -261,8 +263,8 @@ body.dopen .drawer{transform:none;visibility:visible}
     <div class="lbody" id="lb"><div class="lsp" id="ls"></div></div>
   </section>
   <section class="tabs">
-    <div><h2>Per device</h2><div class="sc"><table><colgroup><col style="width:34%"><col style="width:16%"><col style="width:20%"><col style="width:30%"></colgroup><thead><tr><th>Device</th><th>Grants</th><th>Busy</th><th>Utilisation</th></tr></thead><tbody id="tdev"></tbody></table></div></div>
-    <div><h2>Per agent</h2><div class="sc"><table><colgroup><col style="width:28%"><col style="width:14%"><col style="width:20%"><col style="width:22%"><col style="width:16%"></colgroup><thead><tr><th>Agent</th><th>Grants</th><th>Busy</th><th>Mean wait</th><th>Timeouts</th></tr></thead><tbody id="tag"></tbody></table></div></div>
+    <div><h2>Per device</h2><div class="sc"><table><colgroup class="cw-dev"><col><col><col><col></colgroup><thead><tr><th>Device</th><th>Grants</th><th>Busy</th><th>Utilisation</th></tr></thead><tbody id="tdev"></tbody></table></div></div>
+    <div><h2>Per agent</h2><div class="sc"><table><colgroup class="cw-ag"><col><col><col><col><col></colgroup><thead><tr><th>Agent</th><th>Grants</th><th>Busy</th><th>Mean wait</th><th>Timeouts</th></tr></thead><tbody id="tag"></tbody></table></div></div>
   </section>
   <section class="blk"><h2>Blocked attempts <span class="mut" id="bcnt"></span></h2><div class="bl" id="bl" aria-live="polite"><span class="mut">none</span></div></section>
 </main>
@@ -278,7 +280,6 @@ body.dopen .drawer{transform:none;visibility:visible}
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const P=new URLSearchParams(location.search);
 let forceMock=P.get('mock')==='1';
-if('serviceWorker' in navigator&&!forceMock&&/^(127\.0\.0\.1|localhost)$/.test(location.hostname))navigator.serviceWorker.register('/sw.js').catch(()=>{});
 const $=s=>document.querySelector(s);
 // mk() only ever receives static markup. Anything that comes from the API goes in through textContent.
 const mk=html=>{const t=document.createElement('template');t.innerHTML=html.trim();return t.content.firstElementChild};
@@ -629,10 +630,10 @@ const validState=s=>s&&typeof s.now==='number'&&['devices','queue','history','pe
 async function loop(skipAdvance){
   clearTimeout(timer);const my=++gen;let s=null,fromApi=false;
   try{
-    if(!forceMock&&(mode!=='fallback'||++fails%10===0)){
+    if(!forceMock&&window.__TAURI__&&(mode!=='fallback'||++fails%10===0)){
       try{
-        const r=await fetch('/api/state?window='+win,{cache:'no-store',signal:AbortSignal.timeout?AbortSignal.timeout(5000):undefined});
-        if(!r.ok)throw 0;s=await r.json();if(!validState(s))throw 0;
+        s=await Promise.race([window.__TAURI__.core.invoke('state',{window:win}),new Promise((_,no)=>setTimeout(no,5000))]);
+        if(!validState(s))throw 0;
         if(my!==gen)return; // stale: the window was switched meanwhile
         fromApi=true;rate=1;recvAt=Date.now();
       }catch(e){

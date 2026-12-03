@@ -1,6 +1,6 @@
-# devq live: design notes
+# devq-live: design notes
 
-One design, built from `src/src.html` with `python3 src/build.py` (writes `live.html` and `src/artifact.html`). The artifact adds a tuning panel (simulator speed, device count, theme, density, force timeout, orphan or overrun). The A/B/C layout toggle from round one is gone: the user kept the timeline, so there is nothing left to compare.
+The page is shown by the `devq-live` app (`src-tauri/`). One design, built from `src/src.html` with `python3 src/build.py` (writes `live.html` and `src/artifact.html`). The artifact adds a tuning panel (simulator speed, device count, theme, density, force timeout, orphan or overrun). The A/B/C layout toggle from round one is gone: the user kept the timeline, so there is nothing left to compare.
 
 ## Layout
 Flat sections divided by hairlines, no cards.

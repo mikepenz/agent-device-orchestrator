@@ -1,13 +1,9 @@
-mod db;
 mod hook;
-mod live;
-mod pool;
-mod service;
 mod skills;
-mod sys;
 
 use clap::{Args, Parser, Subcommand};
 use db::{now_ms, Res, Slot};
+use devq::{db, pool, sys};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
@@ -121,20 +117,6 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Serve the live dashboard on 127.0.0.1
-    Live {
-        /// Port to listen on
-        #[arg(long, env = "DEVQ_PORT")]
-        port: Option<u16>,
-        /// Open the dashboard in the default browser
-        #[arg(long)]
-        open: bool,
-    },
-    /// Run `devq live` as a macOS launchd service (starts at login, restarts on crash)
-    Service {
-        #[command(subcommand)]
-        cmd: service::ServiceCmd,
-    },
     /// Install and manage the bundled agent skill (Claude Code `SKILL.md`)
     Skills {
         #[command(subcommand)]
@@ -149,6 +131,35 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<hook::HookCmd>,
     },
+    /// Removed `devq live`: an old LaunchAgent still calls it, so it cleans that up.
+    #[command(hide = true)]
+    Live {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<String>,
+    },
+    /// Removed `devq service`: any subcommand removes the old LaunchAgent.
+    #[command(hide = true)]
+    Service {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _args: Vec<String>,
+    },
+}
+
+/// `devq live` and `devq service` were replaced by the devq-live app. A LaunchAgent from `devq service install`
+/// (KeepAlive) would respawn the removed command forever: delete its plist, then boot it out (which may kill us).
+// ponytail: remove after one release, once old LaunchAgents have had a chance to clean themselves up.
+fn legacy_live() -> Res<i32> {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        let plist = std::path::PathBuf::from(home).join("Library/LaunchAgents/dev.devq.live.plist");
+        if plist.exists() {
+            std::fs::remove_file(&plist)?;
+            eprintln!("devq: removed the old `devq service` LaunchAgent ({})", plist.display());
+            let _ = std::process::Command::new("launchctl").args(["bootout", &format!("gui/{}/dev.devq.live", sys::uid())]).status();
+        }
+    }
+    eprintln!("devq: `devq live` and `devq service` were removed; open the devq-live app instead");
+    Ok(2)
 }
 
 enum Acquired {
@@ -326,13 +337,9 @@ fn fmt_dur(ms: i64) -> String {
 
 fn status(json: bool) -> Res<()> {
     let home = pool::devq_home();
-    let cfg = pool::load_config(&home)?;
     let mut conn = db::open(&home)?;
     let now = now_ms();
-    pool::sync(&mut conn, now, &cfg)?;
-    db::immediate(&mut conn, |c| db::tick(c, now))?;
-    let mut st = db::state_json(&conn, now, 3600)?;
-    pool::filter_state(&mut st, &cfg);
+    let st = pool::snapshot(&mut conn, &home, 3600, true)?;
     if json {
         println!("{st}");
         return Ok(());
@@ -418,8 +425,7 @@ fn go(cli: Cli) -> Res<i32> {
         Cmd::Run { slot, cmd } => run(slot, cmd, &Sigs::new()),
         Cmd::Status { json } => status(json).map(|_| 0),
         Cmd::Devices { json } => devices(json).map(|_| 0),
-        Cmd::Live { port, open } => live::serve(pool::live_port(port)?, open).map(|_| 0),
-        Cmd::Service { cmd } => service::run(cmd),
+        Cmd::Live { .. } | Cmd::Service { .. } => legacy_live(),
         Cmd::Hook { strict, cmd } => hook::run(strict, cmd, sys::home_dir().ok().as_deref(), &std::env::current_dir()?),
         Cmd::Skills { cmd } => {
             let home = sys::home_dir().ok();

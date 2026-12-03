@@ -137,11 +137,14 @@ fn adb_devices() -> Option<Vec<AdbDevice>> {
     ok.then(|| parse_adb(&s))
 }
 
-/// One dashboard/status snapshot: syncs devices, grants due requests, returns the filtered state.
+/// One dashboard/status snapshot: optionally syncs devices (adb), grants due requests, returns the filtered state.
+/// The devq-live app passes `sync: false` so it never spawns adb; agents' devq commands keep devices fresh.
 /// Config is read per call, so edits apply without restart.
-pub fn snapshot(conn: &mut Connection, home: &Path, window: i64) -> Res<serde_json::Value> {
+pub fn snapshot(conn: &mut Connection, home: &Path, window: i64, sync_adb: bool) -> Res<serde_json::Value> {
     let cfg = load_config(home)?;
-    sync(conn, db::now_ms(), &cfg)?;
+    if sync_adb {
+        sync(conn, db::now_ms(), &cfg)?;
+    }
     let now = db::now_ms(); // after sync (adb can be slow), right before the tx
     let window = window.clamp(1, 604_800); // bounds write-lock time and response size
     let mut st = db::immediate(conn, |c| {
@@ -290,11 +293,11 @@ R5CT1234ABC            unauthorized transport_id:2\n\
             command: None,
         };
         db::enqueue(&conn, &s, db::now_ms()).unwrap();
-        let st = snapshot(&mut conn, &dir, 3600).unwrap();
+        let st = snapshot(&mut conn, &dir, 3600, true).unwrap();
         let rig = st["devices"].as_array().unwrap().iter().find(|d| d["serial"] == "rig-a").unwrap();
         assert_eq!(rig["slot"]["agent"], "a");
         std::fs::write(dir.join("config.toml"), "[pool]\nexcluded=[\"a\"]\n").unwrap();
-        assert!(snapshot(&mut conn, &dir, 3600).is_err());
+        assert!(snapshot(&mut conn, &dir, 3600, true).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

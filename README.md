@@ -248,7 +248,7 @@ devq hook uninstall                     # removes exactly what install added
 ## How it works
 
 - The coordinator is a SQLite file (`$DEVQ_HOME/devq.db`, WAL mode). A tick under the database lock reaps timeouts, orphaned pids and abandoned waiters, then hands free devices to the oldest compatible request.
-- The `devq-live` app (`src-tauri/`) reads the same database; there is no daemon.
+- The `devq-live` app (`src-tauri/`) reads the same database and never runs `adb`: the device list is as fresh as the last `devq` command. There is no daemon.
 - Contracts and phase history: [`docs/TASKS.md`](docs/TASKS.md). Dashboard tokens, layout and motion rules: [`design/NOTES.md`](design/NOTES.md).
 
 ## Development

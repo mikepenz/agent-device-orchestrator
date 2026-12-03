@@ -310,7 +310,7 @@ fn status(json: bool) -> Res<()> {
     let home = pool::devq_home();
     let mut conn = db::open(&home)?;
     let now = now_ms();
-    let st = pool::snapshot(&mut conn, &home, 3600)?;
+    let st = pool::snapshot(&mut conn, &home, 3600, true)?;
     if json {
         println!("{st}");
         return Ok(());

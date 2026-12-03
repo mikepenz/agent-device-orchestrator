@@ -24,19 +24,22 @@ pub struct PoolCfg {
     pub statics: Vec<String>,
 }
 
-/// `$DEVQ_HOME` or `~/.devq`, created if missing.
+/// `$DEVQ_HOME` or `~/.devq`, created if missing. Exits (code 2) when neither is known: CLI use only.
 pub fn devq_home() -> PathBuf {
+    try_devq_home().unwrap_or_else(|e| {
+        eprintln!("devq: {e}");
+        std::process::exit(2);
+    })
+}
+
+/// [`devq_home`] without exiting, for callers that must not die (the devq-live app).
+pub fn try_devq_home() -> Result<PathBuf, String> {
     let p = match std::env::var_os("DEVQ_HOME").filter(|h| !h.is_empty()) {
         Some(h) => PathBuf::from(h),
-        None => crate::sys::home_dir()
-            .unwrap_or_else(|e| {
-                eprintln!("devq: {e}");
-                std::process::exit(2);
-            })
-            .join(".devq"),
+        None => crate::sys::home_dir()?.join(".devq"),
     };
     let _ = std::fs::create_dir_all(&p);
-    p
+    Ok(p)
 }
 
 /// Missing file = defaults; a malformed file is an error.

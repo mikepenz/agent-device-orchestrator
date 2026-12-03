@@ -30,8 +30,10 @@ mod imp {
     /// Own process group so a terminal Ctrl-C reaches only devq, which forwards it to the group.
     pub fn prepare_grouped(c: &mut Command) {
         c.process_group(0);
-        // If devq is SIGKILLed before it records the group (set_child_pgid), nothing can reap the child
-        // later; the kernel kills it with us instead. Linux only: other unixes have no PDEATHSIG.
+        // If devq is SIGKILLed before it records the group (set_child_pgid), nothing can reap the group
+        // later. PDEATHSIG makes the kernel kill the direct child with us; anything the child already forked
+        // survives (no recorded pgid to reap). PDEATHSIG is per forking *thread*: spawn from a thread that
+        // outlives the child (today: the main thread). Linux only: other unixes have no PDEATHSIG.
         #[cfg(target_os = "linux")]
         {
             let parent = std::process::id() as libc::pid_t;

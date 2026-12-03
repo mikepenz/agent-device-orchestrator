@@ -157,7 +157,7 @@ exclude = ["emulator-5556"]
 static  = ["rig-a"]         # non-adb resources, always online
 ```
 
-Unknown keys or a malformed file are an error (this includes a leftover `[live]` section: delete it). The file is re-read on every command.
+Unknown keys or a malformed file are an error. A leftover `[live]` section from before the app is ignored. The file is re-read on every command.
 
 ## Live dashboard
 

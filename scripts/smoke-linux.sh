@@ -19,12 +19,12 @@ echo "$out"; ok $rc 3 "run exit passthrough"; ok "$out" "rig-a" "DEVQ_DEVICE set
 echo "--- request/release"; out=$("$DEVQ" request --agent t --purpose p); echo "$out"
 "$DEVQ" release "${out%% *}"; ok $? 0 "release rc"
 echo "--- orphan"; "$DEVQ" run --agent o --purpose p -- sleep 31 & R=$!
-for _ in $(seq 50); do pgrep -x sleep >/dev/null && break; sleep 0.2; done # -x: the child, not devq's own cmdline
-pgrep -x sleep >/dev/null || { echo "FAIL run never became active"; fail=1; }
+for _ in $(seq 50); do pgrep -fx "sleep 31" >/dev/null && break; sleep 0.2; done # exact cmdline: our child, not devq's own or any other sleep
+pgrep -fx "sleep 31" >/dev/null || { echo "FAIL run never became active"; fail=1; }
 kill -9 $R; sleep 0.3
 "$DEVQ" request --agent w --purpose p --wait 20s; ok $? 0 "waiter granted after orphan"
 "$DEVQ" status --json | grep -o '"end_reason":"[a-z_]*"' | sort | uniq -c
 ok "$("$DEVQ" status --json | grep -o '"end_reason":"orphaned"' | wc -l | tr -d ' ')" 1 "one orphaned slot"
 sleep 0.5
-if pgrep -x sleep >/dev/null; then echo "FAIL sleep child STILL ALIVE"; fail=1; else echo "PASS sleep child reaped"; fi
+if pgrep -fx "sleep 31" >/dev/null; then echo "FAIL sleep child STILL ALIVE"; fail=1; else echo "PASS sleep child reaped"; fi
 [ $fail = 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }

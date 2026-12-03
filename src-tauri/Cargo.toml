@@ -1,6 +1,6 @@
 [package]
 name = "devq-live"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Desktop dashboard for devq: live view of the shared device queue"
 license = "Apache-2.0"

@@ -11,9 +11,10 @@
 <p>Several agents, a few emulators and phones. <code>devq</code> gives each request a ticket, serves them in order, and holds the device for exactly as long as the work runs. Every <code>devq</code> process coordinates through one SQLite file in <code>~/.devq</code>, so there is nothing to start or keep alive.</p>
 
 <h2 id="quickstart">Quickstart</h2>
-<p>Install.</p>
-<pre><code>cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq</code></pre>
-<p>Prebuilt archives for macOS, Linux and Windows are on the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases">releases page</a>.</p>
+<p>Install with Homebrew.</p>
+<pre><code>brew install mikepenz/tap/devq              # the CLI (macOS and Linux)
+brew install --cask mikepenz/tap/devq-live  # optional: the dashboard app (macOS)</code></pre>
+<p>No Homebrew? Prebuilt archives for macOS, Linux and Windows are on the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases">releases page</a>, or use <code>cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq</code>.</p>
 <p>Teach your agents to use it.</p>
 <pre><code>devq skills add</code></pre>
 <p>Run something on a device, then watch it.</p>

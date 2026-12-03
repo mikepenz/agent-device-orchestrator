@@ -11,7 +11,9 @@ VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/.claude-plugin/plug
 [ -n "$VERSION" ] || exit 0
 
 # Make a previously installed copy visible to this session's Bash tool.
-[ -n "${CLAUDE_ENV_FILE:-}" ] && echo "export PATH=\"$BIN:\$PATH\"" >> "$CLAUDE_ENV_FILE"
+# SessionStart reruns on resume/clear/compact with the same env file: append once.
+line="export PATH=\"$BIN:\$PATH\""
+[ -n "${CLAUDE_ENV_FILE:-}" ] && ! grep -qxF "$line" "$CLAUDE_ENV_FILE" 2>/dev/null && echo "$line" >> "$CLAUDE_ENV_FILE"
 
 have=$(PATH="$BIN:$PATH" devq --version 2>/dev/null | awk '{print $2}')
 [ "$have" = "$VERSION" ] && exit 0

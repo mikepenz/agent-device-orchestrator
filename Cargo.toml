@@ -28,7 +28,7 @@ libc = "=0.2.191"
 signal-hook = "=0.4.6"
 
 [target.'cfg(windows)'.dependencies]
-ctrlc = { version = "=3.5.2", features = ["termination"] }
+ctrlc = { version = "=3.5.3", features = ["termination"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [profile.release]

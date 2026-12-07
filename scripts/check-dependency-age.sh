@@ -35,6 +35,7 @@ command -v curl >/dev/null || { echo "ERROR: curl is required"; exit 1; }
 # the cooldown by then, so removal is the whole fix. Keep this list short.
 TEMP_ALLOW=(
   "pin-project-lite 0.2.19 2026-12-10  # all older 0.2.x are yanked (cargo audit fails); only unyanked release; approved by maintainer"
+  "serde_json 1.0.157 2026-12-14  # fixes RUSTSEC-2026-0649/-0650 (fixed in >=1.0.157, published 2026-12-07; cargo audit fails on 1.0.154); approved by maintainer"
 )
 TODAY=$(date -u +%Y-%m-%d)
 is_temp_allowed() { # args: name version

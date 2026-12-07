@@ -10,7 +10,7 @@ publish = false
 # Pinned exactly, like the root crate (scripts/check-exact-pins.sh).
 [dependencies]
 devq = { path = ".." }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 tauri = { version = "=2.12.7", features = [] }
 
 [build-dependencies]

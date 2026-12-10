@@ -254,7 +254,7 @@ body[data-d="compact"]{--fs:12px}
 </header>
 <main>
   <section class="now">
-    <div class="devs"><h2>Devices <span class="mut" id="dsub"></span></h2><div class="dgrid" id="dgrid"></div><p class="empty" id="dempty" hidden>No devices in the pool. Start an emulator or connect a device, then run <code>devq devices</code>.</p></div>
+    <div class="devs"><h2>Devices <span class="mut" id="dsub"></span></h2><div class="dgrid" id="dgrid"></div><p class="empty" id="dempty" hidden>No devices in the pool. Start an emulator or connect a device, then run <code>devq devices</code>.</p><p class="empty" id="didle" hidden></p></div>
     <div class="qs"><h2>Queue <span class="mut" id="qcnt">0</span></h2><div class="qbox"><div class="qsp" id="ql"></div><p class="qe" id="qempty">Nobody is waiting.</p></div></div>
   </section>
   <section class="tl"><h2>Timeline <span class="mut" id="tlsub"></span></h2><div id="tlc"></div><div class="axis"><span></span><div class="ax" id="ax"></div></div><div class="leg" id="leg"></div></section>
@@ -594,8 +594,10 @@ function render(s){
   bad=false;st=s;const L=s.devices.length,busy=s.devices.filter(d=>d.slot).length,to=+s.stats.timeouts||0;
   sec(()=>{const g=$('#glance');
     setIf(g,busy+'/'+L+'|'+s.queue.length+'|'+to,()=>{g.replaceChildren();[[busy+'/'+L,' busy'],[s.queue.length,' waiting'],...(to?[[to,' timed out']]:[])].forEach(([n,t])=>{const sp=H('span');sp.append(H('b',null,n),t);g.append(sp)})})});
-  sec(()=>{setT($('#dsub'),L+(L===1?' device':' devices'));$('#dempty').hidden=L>0;
-    sync($('#dgrid'),maps.dev,s.devices,d=>d.serial,mkDev,updDev);
+  const act=new Set([...s.devices.filter(d=>d.slot).map(d=>d.serial),...s.history.map(h=>h.device),...s.per_device.filter(x=>x.busy_ms>0).map(x=>x.serial),...s.queue.map(w=>w.want_device)]),
+    devs=s.devices.filter(d=>act.has(d.serial)),V=devs.length;
+  sec(()=>{setT($('#dsub'),(V<L?V+' of '+L:L)+(L===1?' device':' devices'));$('#dempty').hidden=L>0;$('#didle').hidden=!(L>0&&!V);setT($('#didle'),'No device activity in the last '+fmtWin(win)+'.');
+    sync($('#dgrid'),maps.dev,devs,d=>d.serial,mkDev,updDev);
     const last={};s.history.forEach(h=>{if(h.released_at&&h.device&&['released','timeout','orphaned'].includes(h.end_reason)&&(!last[h.device]||h.released_at>last[h.device].released_at))last[h.device]=h});
     maps.dev.forEach((e,k)=>e._last=last[k])});
   sec(()=>{vsync($('#ql'),maps.q,s.queue,w=>w.id,mkQ,updQ,QH);setT($('#qcnt'),s.queue.length);$('#qempty').style.opacity=s.queue.length?0:1});
@@ -604,10 +606,10 @@ function render(s){
   const fin=s.history.some(h=>h.released_at!=null);
   sec(()=>{TILES.forEach(t=>{const e=maps.tile.get(t[0]),ok=fin||!NEEDS_FIN.has(t[0]);setVal(e.querySelector('.tv'),t[2](s.stats),t[3],ok);setT(e.querySelector('small'),t[5](s.stats,fin));const tone=ok&&t[4](s.stats);if(tone)e.dataset.t=tone;else delete e.dataset.t});
     MORE.forEach(t=>setVal(maps.tile.get(t[0]).querySelector('b'),t[2](s.stats),t[3],fin||!NEEDS_FIN.has(t[0])))});
-  sec(()=>{sync($('#tlc'),maps.lane,s.devices,d=>d.serial,mkLane,(e,d)=>{
+  sec(()=>{sync($('#tlc'),maps.lane,devs,d=>d.serial,mkLane,(e,d)=>{
     setT(e._r.ser,d.serial);const pd=s.per_device.find(x=>x.serial===d.serial);setT(e._r.u,pd?Math.round(pd.utilisation*100)+'% busy':'');
     sync(e._r.track,e._bars,s.history.filter(h=>h.device===d.serial&&gr(h)!=null),h=>h.id,mkBar,updBar);rove(e)})});
-  sec(()=>{sync($('#tdev'),maps.td,[...s.per_device].sort((a,b)=>a.serial<b.serial?-1:1),x=>x.serial,mkRowD,(e,x)=>{const r=e._r;setT(r.s,x.serial);setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.u,x.utilisation*100,v=>Math.round(v)+'%');r.i.style.width=Math.round(x.utilisation*100)+'%'});
+  sec(()=>{sync($('#tdev'),maps.td,s.per_device.filter(x=>act.has(x.serial)).sort((a,b)=>a.serial<b.serial?-1:1),x=>x.serial,mkRowD,(e,x)=>{const r=e._r;setT(r.s,x.serial);setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.u,x.utilisation*100,v=>Math.round(v)+'%');r.i.style.width=Math.round(x.utilisation*100)+'%'});
     sync($('#tag'),maps.ta,[...s.per_agent].sort((a,b)=>a.agent<b.agent?-1:1),x=>x.agent,mkRowA,(e,x)=>{const r=e._r;setT(r.n,x.agent);setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.w,x.wait_mean_ms,fmtDur);setT(r.t,x.timeouts);r.t.className='t '+(x.timeouts?'hot':'z')})});
   sec(()=>{const ag=[...new Set(s.history.map(h=>h.agent))].sort(),lg=$('#leg');
     setIf(lg,ag.join('\u0000'),()=>{lg.replaceChildren();ag.forEach(a=>{const sp=H('span');sp.append(swatch(a),a);lg.append(sp)});

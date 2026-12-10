@@ -5,7 +5,7 @@ The page is shown by the `devq-live` app (`src-tauri/`). One design, built from 
 ## Layout
 Flat sections divided by hairlines, no cards.
 1. Header: name, glance line (`3/3 busy`, `2 waiting`), time window (1h, 6h, 24h), connection state.
-2. Devices (left) and queue (320px, right).
+2. Devices (left) and queue (320px, right). Devices without a lock, run or queued request in the selected window are hidden from the device grid, timeline and per-device table; the glance line still counts the whole pool.
 3. Timeline, one lane per device, 34px bars. Click a bar to open the run.
 4. Stats strip, nine figures.
 5. Runs: filters (agent, device, outcome, search over purpose, description, command and agent/device), newest first. Click a row to open the detail drawer.

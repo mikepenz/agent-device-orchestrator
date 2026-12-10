@@ -1,6 +1,14 @@
 {
   "$schema": "https://docs.renovateapp.com/renovate-schema.json",
   "extends": ["local>mikepenz/convention"],
+  "lockFileMaintenance": { "enabled": false },
+  "packageRules": [
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["tauri", "tauri-build", "/^tauri-/"],
+      "groupName": "tauri"
+    }
+  ],
   "cargo": {
     "rangeStrategy": "pin",
     "minimumReleaseAge": "7 days",

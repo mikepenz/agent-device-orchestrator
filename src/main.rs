@@ -36,7 +36,11 @@ fn dur(s: &str) -> Result<Duration, String> {
 }
 
 #[derive(Parser)]
-#[command(name = "devq", version, about = "Serialise access to Android devices between agents: queue, run, and watch device slots")]
+#[command(
+    name = "devq",
+    version,
+    about = "Serialise access to Android devices and iOS simulators between agents: queue, run, and watch device slots"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -59,9 +63,12 @@ struct SlotArgs {
     /// Hard limit; the slot is ended (and `run` kills the command) after this, 1s..1y, >= --expect
     #[arg(long, default_value = "30m", value_parser = dur)]
     max: Duration,
-    /// Only accept this device serial (default: any free device)
+    /// Only accept this device serial or simulator UDID (default: any free device)
     #[arg(long)]
     device: Option<String>,
+    /// Only accept this platform. Without it (or --device) a simulator is never granted
+    #[arg(long, value_parser = ["android", "ios"])]
+    platform: Option<String>,
 }
 
 const EXIT_CODES: &str = "Exit codes:
@@ -95,7 +102,7 @@ enum Cmd {
         /// Slot id printed by `request`
         id: i64,
     },
-    /// Acquire a device, run a command with ANDROID_SERIAL set, then release it.
+    /// Acquire a device, run a command with DEVQ_DEVICE (and ANDROID_SERIAL, unless it is a simulator) set, then release it.
     /// The command runs in its own process group with stdin from /dev/null.
     #[command(after_help = EXIT_CODES, mut_arg("agent", |a| a.required(true)), mut_arg("purpose", |a| a.required(true)))]
     Run {
@@ -111,7 +118,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// List known devices (from adb and config)
+    /// List known devices (from adb, booted iOS simulators and config)
     Devices {
         /// Print a JSON array
         #[arg(long)]
@@ -205,6 +212,7 @@ fn acquire(a: &SlotArgs, wait: Option<Duration>, ticket: Option<i64>, holder: Op
                 purpose: a.purpose.clone().unwrap_or_default(),
                 description: a.description.clone(),
                 want_device: a.device.clone(),
+                platform: a.platform.clone(),
                 expect_secs: expect as i64,
                 max_secs: max as i64,
                 holder_pid: holder.as_ref().map(|_| std::process::id() as i64),
@@ -261,12 +269,13 @@ fn run_child(conn: &mut rusqlite::Connection, slot: &Slot, cmd: &[String], sig: 
     // Own process group so a terminal Ctrl-C reaches only devq, which forwards it to the group.
     // That makes the group a background one, so stdin is /dev/null (a tty read would SIGTTIN).
     let mut command = std::process::Command::new(&cmd[0]);
-    command
-        .args(&cmd[1..])
-        .env("ANDROID_SERIAL", &serial)
-        .env("DEVQ_DEVICE", &serial)
-        .env("DEVQ_SLOT", slot.id.to_string())
-        .stdin(std::process::Stdio::null());
+    command.args(&cmd[1..]).env("DEVQ_DEVICE", &serial).env("DEVQ_SLOT", slot.id.to_string()).stdin(std::process::Stdio::null());
+    let kind: Option<String> = conn.query_row("SELECT kind FROM devices WHERE serial=?", [&serial], |r| r.get(0)).ok();
+    if kind.as_deref() == Some("ios") {
+        command.env_remove("ANDROID_SERIAL"); // an inherited one would aim adb at a device we don't hold
+    } else {
+        command.env("ANDROID_SERIAL", &serial);
+    }
     sys::prepare_grouped(&mut command);
     let mut child = match command.spawn() {
         Ok(c) => c,
@@ -335,6 +344,11 @@ fn fmt_dur(ms: i64) -> String {
     }
 }
 
+/// Serial column width: at least 20, wider when a simulator UDID (36) is listed.
+fn serial_width<'a>(serials: impl Iterator<Item = &'a str>) -> usize {
+    serials.map(str::len).max().unwrap_or(0).max(20)
+}
+
 fn status(json: bool) -> Res<()> {
     let home = pool::devq_home();
     let mut conn = db::open(&home)?;
@@ -344,15 +358,22 @@ fn status(json: bool) -> Res<()> {
         println!("{st}");
         return Ok(());
     }
-    for d in st["devices"].as_array().unwrap() {
+    let devs = st["devices"].as_array().unwrap();
+    let w = serial_width(devs.iter().map(|d| d["serial"].as_str().unwrap()));
+    for d in devs {
+        // a UDID says nothing to a human: name the simulator
+        let name = match d["kind"].as_str() {
+            Some("ios") => format!("  [{}]", d["model"].as_str().unwrap_or("")),
+            _ => String::new(),
+        };
         let (serial, state) = (d["serial"].as_str().unwrap(), d["state"].as_str().unwrap());
         if d["slot"].is_null() {
-            println!("{serial:<20} {state:<8} free");
+            println!("{serial:<w$} {state:<8} free{name}");
         } else {
             let s = &d["slot"];
             let el = now - s["granted_at"].as_i64().unwrap_or(now);
             println!(
-                "{serial:<20} {state:<8} #{} {} \"{}\" elapsed {} / expect {}s",
+                "{serial:<w$} {state:<8} #{} {} \"{}\" elapsed {} / expect {}s{name}",
                 s["id"],
                 s["agent"].as_str().unwrap(),
                 s["purpose"].as_str().unwrap(),
@@ -392,9 +413,10 @@ fn devices(json: bool) -> Res<()> {
         let v: Vec<_> = rows.iter().map(|(s, k, m, st)| serde_json::json!({"serial": s, "kind": k, "model": m, "state": st})).collect();
         println!("{}", serde_json::Value::Array(v));
     } else {
-        println!("{:<20} {:<8} {:<8} MODEL", "SERIAL", "KIND", "STATE");
+        let w = serial_width(rows.iter().map(|r| r.0.as_str()));
+        println!("{:<w$} {:<8} {:<8} MODEL", "SERIAL", "KIND", "STATE");
         for (s, k, m, st) in rows {
-            println!("{s:<20} {k:<8} {st:<8} {m}");
+            println!("{s:<w$} {k:<8} {st:<8} {m}");
         }
     }
     Ok(())

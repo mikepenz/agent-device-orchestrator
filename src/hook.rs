@@ -50,10 +50,15 @@ pub struct InstallArgs {
 }
 
 const MSG_TAIL: &str = "no devq slot for this device command. Load the `devq` skill and use `devq run --agent <name> --purpose \"<why>\" -- <cmd>`, or `devq request` … `adb -s <serial>` … `devq release <slot>`.";
+const IOS_TAIL: &str = "no devq slot for this iOS Simulator command. Load the `devq` skill and use `devq run --platform ios --agent <name> --purpose \"<why>\" -- sh -c '… \"$DEVQ_DEVICE\" …'`, or `devq request --platform ios` … `devq release <slot>`. Name the UDID, never `booted`.";
+/// simctl subcommands that cannot disturb a slot holder. `boot` is here because a simulator must be booted to join the pool.
+const SIMCTL_EXEMPT: [&str; 12] =
+    ["list", "help", "create", "boot", "bootstatus", "runtime", "diagnose", "pair", "unpair", "pair_activate", "--help", "-h"];
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "dash", "ksh", "fish", "su"];
 const EXEMPT: [&str; 8] = ["devices", "version", "help", "start-server", "kill-server", "--version", "--help", "-h"];
 // Static backstop. Prefix-anchored on purpose: a `*connected*` wildcard anywhere would also block `devq run -- ./gradlew connected…`.
-const DENY_RULES: [&str; 4] = ["Bash(adb *)", "Bash(./gradlew *connected*)", "Bash(gradlew *connected*)", "Bash(gradle *connected*)"];
+const DENY_RULES: [&str; 5] =
+    ["Bash(adb *)", "Bash(xcrun simctl *)", "Bash(./gradlew *connected*)", "Bash(gradlew *connected*)", "Bash(gradle *connected*)"];
 
 // ---------- splitter ----------
 
@@ -212,6 +217,7 @@ fn skip_wrapper<'a>(name: &str, mut w: &'a [String]) -> &'a [String] {
         "watch" => &["-n", "--interval"],
         "env" => &["-u", "-C", "--unset", "--chdir"],
         "timeout" => &["-s", "-k"],
+        "xcrun" => &["--sdk", "-sdk", "--toolchain", "-toolchain"],
         "xargs" => &["-n", "-I", "-P", "-L", "-s", "-d", "-E"],
         _ => &[],
     };
@@ -225,6 +231,41 @@ fn skip_wrapper<'a>(name: &str, mut w: &'a [String]) -> &'a [String] {
         w = &w[1..];
     }
     w
+}
+
+/// The device a `simctl` call acts on: the first argument after a subcommand that touches one.
+fn simctl_device(args: &[String]) -> Option<&str> {
+    let mut i = 0;
+    while args.get(i).is_some_and(|a| a.starts_with('-') && a != "--help" && a != "-h") {
+        i += if matches!(args[i].as_str(), "--set" | "--profiles") { 2 } else { 1 };
+    }
+    let sub = args.get(i)?.as_str();
+    if SIMCTL_EXEMPT.contains(&sub) {
+        return None;
+    }
+    let mut rest = args[i + 1..].iter();
+    while let Some(a) = rest.next() {
+        if sub == "spawn" && matches!(a.as_str(), "-a" | "--arch") {
+            rest.next();
+        } else if !a.starts_with('-') {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// True when `xcodebuild` would run tests on a simulator we hold no slot for.
+/// ponytail: a test action without `-destination` is not recognised.
+fn xcodebuild_unheld(args: &[String], cx: &Cx) -> bool {
+    if !args.iter().any(|a| a == "test" || a == "test-without-building") {
+        return false;
+    }
+    args.windows(2).filter(|w| w[0] == "-destination").any(|w| {
+        let get = |key: &str| w[1].split(',').find_map(|kv| kv.trim().strip_prefix(key)?.strip_prefix('='));
+        let (platform, id) = (get("platform"), get("id"));
+        let simulator = platform.map_or(id.is_some(), |p| p.contains("Simulator"));
+        simulator && !serial_ok(id, cx)
+    })
 }
 
 /// Some(snippet) when this simple command is an unauthorised device command.
@@ -256,6 +297,12 @@ fn check_simple(mut w: &[String], mut serial: Option<String>, cx: &Cx) -> Option
                     }
                 }
                 xargs |= b == "xargs";
+                w = skip_wrapper(b, &w[1..]);
+            }
+            "xcrun" => {
+                if w[1..].iter().take_while(|a| a.starts_with('-')).any(|a| a == "-f" || a == "--find") {
+                    return None; // `xcrun --find simctl` is a lookup
+                }
                 w = skip_wrapper(b, &w[1..]);
             }
             "command" => {
@@ -304,6 +351,16 @@ fn check_simple(mut w: &[String], mut serial: Option<String>, cx: &Cx) -> Option
             Some(s) => !EXEMPT.contains(&s),
             None => xargs, // bare `adb` is help, but `… | xargs adb` supplies the subcommand
         }
+    } else if b == "simctl" {
+        match simctl_device(args) {
+            Some(d) => {
+                serial = Some(d.to_string());
+                true
+            }
+            None => false,
+        }
+    } else if b == "xcodebuild" {
+        return xcodebuild_unheld(args, cx).then_some(line);
     } else if b == "am" {
         args.first().is_some_and(|a| a == "instrument")
     } else if matches!(b, "gradlew" | "gradlew.bat" | "gradle") {
@@ -368,7 +425,8 @@ fn snip(s: &str) -> String {
 }
 
 fn message(snippet: &str) -> String {
-    format!("devq: blocked `{}`: {MSG_TAIL}", snip(snippet))
+    let ios = snippet.contains("simctl") || snippet.contains("xcodebuild");
+    format!("devq: blocked `{}`: {}", snip(snippet), if ios { IOS_TAIL } else { MSG_TAIL })
 }
 
 // ---------- hook entry ----------
@@ -601,6 +659,7 @@ mod tests {
     fn table() {
         let none = act(&[]);
         let slot = act(&["emulator-5554"]);
+        let sim = act(&["AAAA-1"]);
         // (command, active slots, env ANDROID_SERIAL, expect deny)
         type Slots = Vec<(String, String)>;
         let t: Vec<(&str, &Slots, Option<&str>, bool)> = vec![
@@ -690,6 +749,29 @@ mod tests {
             ("sudo ls", &none, None, false),
             ("bash -c 'ls'", &none, None, false),
             ("eval \"echo adb\"", &none, None, false),
+            ("xcrun simctl install AAAA-1 x.app", &none, None, true),
+            ("xcrun simctl install AAAA-1 x.app", &sim, None, false),
+            ("xcrun simctl install BBBB-2 x.app", &sim, None, true),
+            ("xcrun simctl install booted x.app", &sim, None, true),
+            ("xcrun simctl shutdown all", &sim, None, true),
+            ("xcrun simctl launch --console AAAA-1 com.x", &sim, None, false),
+            ("xcrun --sdk iphonesimulator simctl io booted screenshot s.png", &none, None, true),
+            ("xcrun simctl --set /tmp/s erase AAAA-1", &none, None, true),
+            ("xcrun simctl spawn -a arm64 AAAA-1 log show", &sim, None, false),
+            ("xcrun simctl openurl \"$DEVQ_DEVICE\" myapp://x", &sim, None, false),
+            ("xcrun simctl openurl \"$DEVQ_DEVICE\" myapp://x", &none, None, true),
+            ("sh -c 'xcrun simctl terminate booted com.x'", &sim, None, true),
+            ("/usr/bin/simctl uninstall booted com.x", &none, None, true),
+            ("devq run --platform ios --agent a --purpose p -- xcrun simctl listapps booted", &none, None, false),
+            ("xcrun simctl list devices", &none, None, false),
+            ("xcrun simctl boot AAAA-1", &none, None, false),
+            ("xcrun simctl help install", &none, None, false),
+            ("xcrun --find simctl", &none, None, false),
+            ("xcodebuild test -scheme A -destination 'platform=iOS Simulator,name=iPhone 18'", &sim, None, true),
+            ("xcodebuild -scheme A -destination 'platform=iOS Simulator,id=AAAA-1' test", &sim, None, false),
+            ("xcodebuild -scheme A -destination id=AAAA-1 test-without-building", &none, None, true),
+            ("xcodebuild build -destination 'platform=iOS Simulator,name=iPhone 18'", &none, None, false),
+            ("xcodebuild test -destination 'platform=macOS'", &none, None, false),
         ];
         assert!(t.len() >= 30);
         let bad: Vec<_> = t.iter().filter(|(c, a, e, deny)| verdict(c, a, *e, None).is_some() != *deny).map(|t| t.0).collect();

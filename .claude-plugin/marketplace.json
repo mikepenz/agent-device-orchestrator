@@ -5,7 +5,7 @@
     {
       "name": "devq",
       "source": "./",
-      "description": "Serialise access to shared Android devices between AI agents."
+      "description": "Serialise access to shared Android devices and iOS simulators between AI agents."
     }
   ]
 }

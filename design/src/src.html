@@ -75,7 +75,7 @@ section.now{border-top:0;padding-top:8px}
 .dev.over .dot{background:var(--warnbar);border-color:var(--warnbar)}
 .dev.crit .dot{background:var(--crit);border-color:var(--crit)}
 .dev[data-s="off"] .dot{background:none;border-color:var(--fg3)}
-.ser{font-size:12px;font-weight:600;white-space:nowrap}
+.ser{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;white-space:nowrap}
 .mod{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg3);font-size:12px}
 .stt{flex:none;font-size:12px;color:var(--good);transition:color .3s}
 .dev.has .stt{color:var(--fg2)}.dev.over .stt{color:var(--warn)}.dev.crit .stt{color:var(--crit)}.dev[data-s="off"] .stt{color:var(--fg3)}
@@ -254,7 +254,7 @@ body[data-d="compact"]{--fs:12px}
 </header>
 <main>
   <section class="now">
-    <div class="devs"><h2>Devices <span class="mut" id="dsub"></span></h2><div class="dgrid" id="dgrid"></div><p class="empty" id="dempty" hidden>No devices in the pool. Start an emulator or connect a device, then run <code>devq devices</code>.</p><p class="empty" id="didle" hidden></p></div>
+    <div class="devs"><h2>Devices <span class="mut" id="dsub"></span></h2><div class="dgrid" id="dgrid"></div><p class="empty" id="dempty" hidden>No devices in the pool. Start an emulator, boot an iOS simulator or connect a device, then run <code>devq devices</code>.</p><p class="empty" id="didle" hidden></p></div>
     <div class="qs"><h2>Queue <span class="mut" id="qcnt">0</span></h2><div class="qbox"><div class="qsp" id="ql"></div><p class="qe" id="qempty">Nobody is waiting.</p></div></div>
   </section>
   <section class="tl"><h2>Timeline <span class="mut" id="tlsub"></span></h2><div id="tlc"></div><div class="axis"><span></span><div class="ax" id="ax"></div></div><div class="leg" id="leg"></div></section>
@@ -322,6 +322,8 @@ const fullTs=ms=>{const d=D(ms);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-
 // stable agent colour: FNV-1a of the name -> 8 palette slots. Returns a fixed var(--aN), never the raw name.
 const agentVar=n=>{let x=2166136261;for(const c of String(n)){x^=c.charCodeAt(0);x=Math.imul(x,16777619)>>>0}return 'var(--a'+(x%8)+')'};
 const swatch=a=>{const i=H('i','sw');i.style.setProperty('--c',agentVar(a));return i};
+let NM=new Map(); // simulator UDID -> name, which is what a human recognises
+const dn=x=>NM.get(x)||x;
 
 /* ---------- animated numbers ---------- */
 function setNum(e,v,f){
@@ -459,7 +461,7 @@ function mkDev(){
 }
 function updDev(e,d){
   const r=e._r,s=d.slot,sid=s?s.id:0;e._d=d;
-  setT(r.ser,d.serial);setT(r.mod,d.model||'');
+  setT(r.ser,dn(d.serial));r.ser.title=d.serial;setT(r.mod,d.kind==='ios'?'':d.model||'');
   e.dataset.s=d.state!=='online'?'off':s?'busy':'free';e.classList.toggle('has',!!s);
   if(e._sid!==undefined&&e._sid!==sid){e.classList.add('chg');setTimeout(()=>e.classList.remove('chg'),450)}e._sid=sid;
   if(s){e.style.setProperty('--c',agentVar(s.agent));setT(r.ag,s.agent);setT(r.sid,'#'+s.id);setT(r.pu,s.purpose);setT(r.de,s.description||'');setT(r.cmd,s.command?'$ '+s.command:'');r.cmd.title=s.command||''}
@@ -473,7 +475,7 @@ function mkQ(){
 }
 function updQ(e,w,i){
   const r=e._r;e._w=w;e.style.setProperty('--c',agentVar(w.agent));setT(r.pos,i+1);setT(r.ag,w.agent);setT(r.sm,w.purpose);r.sm.title=w.description||'';
-  setT(r.wd,w.want_device?'wants '+w.want_device:'any device');
+  setT(r.wd,w.want_device?'wants '+dn(w.want_device):w.platform?'any '+(w.platform==='ios'?'iOS':'Android'):'any device');
 }
 
 /* ---------- timeline ---------- */
@@ -504,7 +506,7 @@ function mkLog(){
 }
 function updLog(e,h){
   const r=e._r,out=outcomeOf(h);e._h=h;e.style.setProperty('--c',agentVar(h.agent));
-  setT(r.id,'#'+h.id);setT(r.ag,h.agent);setT(r.dev,h.device||'none');setT(r.pu,h.purpose);setT(r.cmd,h.command?'$ '+h.command:(h.description||''));
+  setT(r.id,'#'+h.id);setT(r.ag,h.agent);setT(r.dev,h.device?dn(h.device):'none');r.dev.title=h.device||'';setT(r.pu,h.purpose);setT(r.cmd,h.command?'$ '+h.command:(h.description||''));
   setT(r.ex,h.exit_code!=null?h.exit_code:'');r.ex.classList.toggle('bad',h.exit_code!=null&&h.exit_code!==0);
   setT(r.bd,out);r.bd.className='bd '+out;setT(r.start,startFmt(startOf(h)));
   setT(r.wait,fmtDur((gr(h)!=null?gr(h):h.released_at||now())-h.requested_at));
@@ -514,12 +516,12 @@ function holdCell(e,h){
   const r=e._r;if(gr(h)==null){setT(r.hold,'none');e.classList.remove('over');r.hold.classList.remove('over');return}
   const hold=(h.released_at||now())-gr(h),ex=h.expect_secs*1000;setT(r.hold,clock(hold)+' / '+clock(ex));r.hold.classList.toggle('over',hold>ex*1.02);
 }
-function setOpts(sel,key,vals){setIf(sel,vals.join('\u0000'),()=>{const v=sel.value,all=sel.options[0].text;sel.replaceChildren(new Option(all,''),...vals.map(x=>new Option(x,x)));sel.value=vals.includes(v)?v:'';F[key]=sel.value})}
+function setOpts(sel,key,vals){setIf(sel,vals.map(x=>x+'='+dn(x)).join('\u0000'),()=>{const v=sel.value,all=sel.options[0].text;sel.replaceChildren(new Option(all,''),...vals.map(x=>new Option(dn(x),x)));sel.value=vals.includes(v)?v:'';F[key]=sel.value})}
 function renderLog(s){
   setOpts($('#f-agent'),'agent',[...new Set(s.history.map(h=>h.agent))].sort());
   setOpts($('#f-device'),'device',s.devices.map(d=>d.serial).sort());
   let L=s.history.filter(h=>(!F.agent||h.agent===F.agent)&&(!F.device||h.device===F.device)&&(!F.outcome||outcomeOf(h)===F.outcome)&&
-    (!F.q||[h.purpose,h.description,h.command,h.agent,h.device].some(x=>x&&String(x).toLowerCase().includes(F.q))));
+    (!F.q||[h.purpose,h.description,h.command,h.agent,h.device,dn(h.device)].some(x=>x&&String(x).toLowerCase().includes(F.q))));
   L.sort((a,b)=>startOf(b)-startOf(a)||b.id-a.id);const total=L.length;L=L.slice(0,200);
   setT($('#lc'),total>L.length?`Showing ${L.length} of ${total}`:total+(total===1?' run':' runs'));
   vsync($('#ls'),maps.log,L,h=>h.id,mkLog,updLog,LH);
@@ -559,7 +561,8 @@ function fillDetail(){
   b.append(mini(h,n));
   const dl=H('dl'),out=outcomeOf(h),ag=H('span','cl');ag.append(swatch(h.agent),H('span',null,h.agent));
   const bd=H('span','bd '+out,out);
-  dlRow(dl,'Agent',ag);dlRow(dl,'Outcome',bd);dlRow(dl,'Device',h.device||'none (never granted)');dlRow(dl,'Wanted device',h.want_device||'any');
+  dlRow(dl,'Agent',ag);dlRow(dl,'Outcome',bd);const full=x=>NM.has(x)?NM.get(x)+', '+x:x;
+  dlRow(dl,'Device',h.device?full(h.device):'none (never granted)');dlRow(dl,'Wanted device',h.want_device?full(h.want_device):'any');
   dlRow(dl,'Purpose',h.purpose);dlRow(dl,'Description',h.description||'none');
   dlRow(dl,'Command',h.command?H('pre',null,h.command):'none');dlRow(dl,'Exit code',h.exit_code!=null?String(h.exit_code):'none');
   dlRow(dl,'Requested',fullTs(h.requested_at));dlRow(dl,'Granted',gr(h)!=null?fullTs(gr(h)):'not granted');
@@ -591,7 +594,9 @@ $('#f-q').addEventListener('input',e=>{F.q=e.target.value.trim().toLowerCase();i
 let bad=false;
 const sec=f=>{try{f()}catch(e){bad=true;console.error(e)}};
 function render(s){
-  bad=false;st=s;const L=s.devices.length,busy=s.devices.filter(d=>d.slot).length,to=+s.stats.timeouts||0;
+  bad=false;st=s;const sims=s.devices.filter(d=>d.kind==='ios'&&d.model); // same name twice: prefix a bit of the UDID
+  NM=new Map(sims.map(d=>[d.serial,sims.some(o=>o!==d&&o.model===d.model)?d.serial.slice(0,4)+' '+d.model:d.model]));
+  const L=s.devices.length,busy=s.devices.filter(d=>d.slot).length,to=+s.stats.timeouts||0;
   sec(()=>{const g=$('#glance');
     setIf(g,busy+'/'+L+'|'+s.queue.length+'|'+to,()=>{g.replaceChildren();[[busy+'/'+L,' busy'],[s.queue.length,' waiting'],...(to?[[to,' timed out']]:[])].forEach(([n,t])=>{const sp=H('span');sp.append(H('b',null,n),t);g.append(sp)})})});
   const act=new Set([...s.devices.filter(d=>d.slot).map(d=>d.serial),...s.history.map(h=>h.device),...s.per_device.filter(x=>x.busy_ms>0).map(x=>x.serial),...s.queue.map(w=>w.want_device)]),
@@ -607,9 +612,9 @@ function render(s){
   sec(()=>{TILES.forEach(t=>{const e=maps.tile.get(t[0]),ok=fin||!NEEDS_FIN.has(t[0]);setVal(e.querySelector('.tv'),t[2](s.stats),t[3],ok);setT(e.querySelector('small'),t[5](s.stats,fin));const tone=ok&&t[4](s.stats);if(tone)e.dataset.t=tone;else delete e.dataset.t});
     MORE.forEach(t=>setVal(maps.tile.get(t[0]).querySelector('b'),t[2](s.stats),t[3],fin||!NEEDS_FIN.has(t[0])))});
   sec(()=>{sync($('#tlc'),maps.lane,devs,d=>d.serial,mkLane,(e,d)=>{
-    setT(e._r.ser,d.serial);const pd=s.per_device.find(x=>x.serial===d.serial);setT(e._r.u,pd?Math.round(pd.utilisation*100)+'% busy':'');
+    setT(e._r.ser,dn(d.serial));e._r.ser.title=d.serial;const pd=s.per_device.find(x=>x.serial===d.serial);setT(e._r.u,pd?Math.round(pd.utilisation*100)+'% busy':'');
     sync(e._r.track,e._bars,s.history.filter(h=>h.device===d.serial&&gr(h)!=null),h=>h.id,mkBar,updBar);rove(e)})});
-  sec(()=>{sync($('#tdev'),maps.td,s.per_device.filter(x=>act.has(x.serial)).sort((a,b)=>a.serial<b.serial?-1:1),x=>x.serial,mkRowD,(e,x)=>{const r=e._r;setT(r.s,x.serial);setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.u,x.utilisation*100,v=>Math.round(v)+'%');r.i.style.width=Math.round(x.utilisation*100)+'%'});
+  sec(()=>{sync($('#tdev'),maps.td,s.per_device.filter(x=>act.has(x.serial)).sort((a,b)=>a.serial<b.serial?-1:1),x=>x.serial,mkRowD,(e,x)=>{const r=e._r;setT(r.s,dn(x.serial));r.s.title=x.serial;setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.u,x.utilisation*100,v=>Math.round(v)+'%');r.i.style.width=Math.round(x.utilisation*100)+'%'});
     sync($('#tag'),maps.ta,[...s.per_agent].sort((a,b)=>a.agent<b.agent?-1:1),x=>x.agent,mkRowA,(e,x)=>{const r=e._r;setT(r.n,x.agent);setNum(r.g,x.grants,v=>Math.round(v)+'');setNum(r.b,x.busy_ms,fmtDur);setNum(r.w,x.wait_mean_ms,fmtDur);setT(r.t,x.timeouts);r.t.className='t '+(x.timeouts?'hot':'z')})});
   sec(()=>{const ag=[...new Set(s.history.map(h=>h.agent))].sort(),lg=$('#leg');
     setIf(lg,ag.join('\u0000'),()=>{lg.replaceChildren();ag.forEach(a=>{const sp=H('span');sp.append(swatch(a),a);lg.append(sp)});

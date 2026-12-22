@@ -107,17 +107,44 @@ fn allowed(cfg: &PoolCfg, serial: &str) -> bool {
     (cfg.include.is_empty() || cfg.include.iter().any(|p| glob(p, serial))) && !cfg.exclude.iter().any(|p| glob(p, serial))
 }
 
+/// Parses `xcrun simctl list devices --json` into `(udid, "name (iOS x.y)")` for booted iOS simulators.
+/// `None` when the output is not the expected JSON (treated like a failed call).
+pub fn parse_simctl(out: &str) -> Option<Vec<(String, String)>> {
+    let v: serde_json::Value = serde_json::from_str(out).ok()?;
+    let mut sims = vec![];
+    for (runtime, devs) in v["devices"].as_object()? {
+        // "com.apple.CoreSimulator.SimRuntime.iOS-27-2"; watchOS/tvOS/visionOS are not offered
+        let Some((_, ver)) = runtime.split_once("SimRuntime.iOS-") else { continue };
+        let ver = ver.split('-').take(2).collect::<Vec<_>>().join(".");
+        for d in devs.as_array()?.iter().filter(|d| d["state"] == "Booted") {
+            let (Some(udid), Some(name)) = (d["udid"].as_str(), d["name"].as_str()) else { continue };
+            sims.push((udid.to_string(), format!("{name} (iOS {ver})")));
+        }
+    }
+    Some(sims)
+}
+
 /// `None` when adb itself failed (spawn error / non-zero exit).
 fn adb_devices() -> Option<Vec<AdbDevice>> {
+    tool_output("adb", &["devices", "-l"]).map(|s| parse_adb(&s))
+}
+
+/// Booted iOS simulators. `None` off macOS, without Xcode, or when simctl failed.
+fn ios_sims() -> Option<Vec<(String, String)>> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    // `/usr/bin/xcrun` pops an "install developer tools" dialog on a Mac without them: ask first.
+    tool_output("xcode-select", &["-p"])?;
+    parse_simctl(&tool_output("xcrun", &["simctl", "list", "devices", "booted", "--json"])?)
+}
+
+/// Stdout of a successful run, bounded to about 6s. `None` on spawn error, non-zero exit or timeout.
+fn tool_output(program: &str, args: &[&str]) -> Option<String> {
     use std::io::Read;
     use std::process::Stdio;
-    let mut ch = std::process::Command::new("adb")
-        .args(["devices", "-l"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut ch =
+        std::process::Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = ch.stdout.take()?;
     // drain on a thread so a full pipe can't stall the child
     let (tx, rx) = std::sync::mpsc::channel();
@@ -140,7 +167,7 @@ fn adb_devices() -> Option<Vec<AdbDevice>> {
     };
     // A daemon may inherit the pipe and keep it open: bounded wait, reader thread abandoned on timeout.
     let s = rx.recv_timeout(Duration::from_secs(1)).ok()?;
-    ok.then(|| parse_adb(&s))
+    ok.then_some(s)
 }
 
 /// One dashboard/status snapshot: optionally syncs devices (adb), grants due requests, returns the filtered state.
@@ -161,34 +188,37 @@ pub fn snapshot(conn: &mut Connection, home: &Path, window: i64, sync_adb: bool)
     Ok(st)
 }
 
-/// Throttled (3s) adb sync. Call outside a transaction; it opens its own.
+/// Throttled (3s) sync of adb devices and iOS simulators. Call outside a transaction; it opens its own.
 pub fn sync(conn: &mut Connection, now: i64, cfg: &Config) -> Res<()> {
     let last: Option<i64> = conn.query_row("SELECT v FROM meta WHERE k='last_sync'", [], |r| r.get(0)).ok();
     if last.is_some_and(|l| now - l < SYNC_THROTTLE_MS && now >= l) {
         return Ok(());
     }
-    let devs = adb_devices();
+    // In parallel: one slow tool must not push a waiter's poll gap past the tick's liveness window.
+    let (devs, sims) = std::thread::scope(|s| {
+        let sims = s.spawn(ios_sims);
+        (adb_devices(), sims.join().unwrap_or(None))
+    });
     db::immediate(conn, |c| {
-        apply(c, now, devs.as_deref(), &cfg.pool)?;
+        apply(c, now, devs.as_deref(), sims.as_deref(), &cfg.pool)?;
         c.execute("INSERT OR REPLACE INTO meta VALUES('last_sync',?)", [now])?;
         Ok(())
     })
 }
 
-/// Marks everything offline, then upserts allowed adb devices and statics.
-/// `devs == None` (adb failed) leaves android rows untouched.
-fn apply(conn: &Connection, now: i64, devs: Option<&[AdbDevice]>, cfg: &PoolCfg) -> Res<()> {
-    if devs.is_some() {
-        conn.execute("UPDATE devices SET state='offline'", [])?;
-    } else {
-        // adb failed: keep android rows as they were, but never leave config-disallowed devices grantable.
-        let rows: Vec<(String, String)> =
-            conn.prepare("SELECT serial,kind FROM devices")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        for (s, k) in rows {
-            let stale = if k == "static" { !cfg.statics.contains(&s) } else { !allowed(cfg, &s) };
-            if stale {
-                conn.execute("UPDATE devices SET state='offline' WHERE serial=?", [s])?;
-            }
+/// Marks devices offline, then upserts allowed adb devices, iOS simulators and statics.
+/// A source that failed (`None`) leaves its rows as they were.
+fn apply(conn: &Connection, now: i64, devs: Option<&[AdbDevice]>, sims: Option<&[(String, String)]>, cfg: &PoolCfg) -> Res<()> {
+    for (kind, listed) in [("android", devs.is_some()), ("ios", sims.is_some()), ("static", true)] {
+        if listed {
+            conn.execute("UPDATE devices SET state='offline' WHERE kind=?", [kind])?;
+            continue;
+        }
+        // keep rows as they were, but never leave config-disallowed devices grantable
+        let rows: Vec<String> =
+            conn.prepare("SELECT serial FROM devices WHERE kind=?")?.query_map([kind], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        for s in rows.iter().filter(|s| !allowed(cfg, s)) {
+            conn.execute("UPDATE devices SET state='offline' WHERE serial=?", [s])?;
         }
     }
     let up = |serial: &str, kind: &str, model: &str, state: &str| {
@@ -202,6 +232,9 @@ fn apply(conn: &Connection, now: i64, devs: Option<&[AdbDevice]>, cfg: &PoolCfg)
     for d in devs.unwrap_or(&[]).iter().filter(|d| allowed(cfg, &d.serial)) {
         let state = if d.state == "device" { "online" } else { "offline" };
         up(&d.serial, "android", &d.model, state)?;
+    }
+    for (udid, name) in sims.unwrap_or(&[]).iter().filter(|(u, _)| allowed(cfg, u)) {
+        up(udid, "ios", name, "online")?;
     }
     for s in &cfg.statics {
         up(s, "static", "", "online")?;
@@ -252,7 +285,7 @@ R5CT1234ABC            unauthorized transport_id:2\n\
     fn apply_online_offline_static_and_vanish() {
         let c = db::test_conn(&[]);
         let cfg = PoolCfg { include: vec![], exclude: vec!["0123456789".into()], statics: vec!["rig-a".into()] };
-        apply(&c, 10, Some(&parse_adb(OUT)), &cfg).unwrap();
+        apply(&c, 10, Some(&parse_adb(OUT)), None, &cfg).unwrap();
         let q = |s: &str| -> (String, String) {
             c.query_row("SELECT kind,state FROM devices WHERE serial=?", [s], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
         };
@@ -260,16 +293,44 @@ R5CT1234ABC            unauthorized transport_id:2\n\
         assert_eq!(q("R5CT1234ABC").1, "offline");
         assert_eq!(q("rig-a"), ("static".into(), "online".into()));
         assert!(c.query_row("SELECT 1 FROM devices WHERE serial='0123456789'", [], |_| Ok(())).is_err());
-        apply(&c, 15, None, &cfg).unwrap(); // adb failed: nothing flips offline
+        apply(&c, 15, None, None, &cfg).unwrap(); // adb failed: nothing flips offline
         assert_eq!(q("emulator-5554").1, "online");
         let cfg2 = PoolCfg { include: vec![], exclude: vec!["emulator-5554".into()], statics: vec![] };
-        apply(&c, 16, None, &cfg2).unwrap(); // adb failed, but config now disallows these
+        apply(&c, 16, None, None, &cfg2).unwrap(); // adb failed, but config now disallows these
         assert_eq!(q("emulator-5554").1, "offline");
         assert_eq!(q("rig-a").1, "offline");
-        apply(&c, 17, None, &cfg).unwrap();
-        apply(&c, 20, Some(&[]), &cfg).unwrap(); // adb ok, device gone
+        apply(&c, 17, None, None, &cfg).unwrap();
+        apply(&c, 20, Some(&[]), None, &cfg).unwrap(); // adb ok, device gone
         assert_eq!(q("emulator-5554").1, "offline");
         assert_eq!(q("rig-a").1, "online");
+    }
+
+    #[test]
+    fn parse_simctl_booted_ios_only() {
+        let out = r#"{"devices":{
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2":[
+                {"udid":"AAAA","name":"iPhone 18 Pro","state":"Booted"},
+                {"udid":"BBBB","name":"off","state":"Shutdown"}],
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4":[{"udid":"CCCC","name":"Duo","state":"Booted"}],
+            "com.apple.CoreSimulator.SimRuntime.watchOS-12-0":[{"udid":"DDDD","name":"Watch","state":"Booted"}]}}"#;
+        let mut s = parse_simctl(out).unwrap();
+        s.sort();
+        assert_eq!(s, [("AAAA".into(), "iPhone 18 Pro (iOS 27.2)".into()), ("CCCC".into(), "Duo (iOS 27.2)".into())]);
+        assert!(parse_simctl("xcrun: error").is_none());
+    }
+
+    #[test]
+    fn apply_tracks_each_source_separately() {
+        let c = db::test_conn(&[]);
+        let cfg = PoolCfg::default();
+        let sims = [("AAAA".to_string(), "iPhone".to_string())];
+        let state = |s: &str| c.query_row("SELECT state FROM devices WHERE serial=?", [s], |r| r.get::<_, String>(0)).unwrap();
+        apply(&c, 1, Some(&parse_adb(OUT)), Some(&sims), &cfg).unwrap();
+        assert_eq!((state("AAAA").as_str(), state("emulator-5554").as_str()), ("online", "online"));
+        apply(&c, 2, Some(&[]), None, &cfg).unwrap(); // simctl failed: the simulator stays
+        assert_eq!((state("AAAA").as_str(), state("emulator-5554").as_str()), ("online", "offline"));
+        apply(&c, 3, None, Some(&[]), &cfg).unwrap(); // simulator shut down
+        assert_eq!(state("AAAA"), "offline");
     }
 
     #[test]
@@ -301,6 +362,7 @@ R5CT1234ABC            unauthorized transport_id:2\n\
             purpose: "p".into(),
             description: "d".into(),
             want_device: Some("rig-a".into()), // pin: a host adb device may also be online
+            platform: None,
             expect_secs: 60,
             max_secs: 120,
             holder_pid: None,

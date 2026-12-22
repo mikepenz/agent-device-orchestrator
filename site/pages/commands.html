@@ -7,6 +7,7 @@ devq run --agent me --purpose "instrumented tests" -- ./gradlew connectedDebugAn
 devq request --agent me --purpose "manual poking"   # prints "&lt;slot&gt; &lt;serial&gt;"
 devq release 2                                      # give the slot back</code></pre>
 <p><code>devq run</code> sets <code>ANDROID_SERIAL</code>, <code>DEVQ_DEVICE</code> and <code>DEVQ_SLOT</code> for the command, so use <code>adb -s "$ANDROID_SERIAL"</code> and never "whatever is attached".</p>
+<p>Booted iOS simulators (macOS with Xcode) join the pool too. Ask with <code>--platform ios</code> and pass the UDID on: <code>devq run … --platform ios -- sh -c 'xcrun simctl launch "$DEVQ_DEVICE" com.example.app'</code>. <code>ANDROID_SERIAL</code> is not set for them.</p>
 
 <h2 id="flags">Slot flags</h2>
 <p>For <code>request</code> and <code>run</code>.</p>
@@ -17,7 +18,8 @@ devq release 2                                      # give the slot back</code><
   <tr><td><code>--description</code></td><td><code>""</code></td><td>What the work does.</td></tr>
   <tr><td><code>--expect</code></td><td><code>10m</code></td><td>Expected hold time.</td></tr>
   <tr><td><code>--max</code></td><td><code>30m</code></td><td>Hard limit, at least <code>--expect</code>. Enforced.</td></tr>
-  <tr><td><code>--device</code></td><td>any</td><td>Pin to one serial.</td></tr>
+  <tr><td><code>--device</code></td><td>any</td><td>Pin to one serial or simulator UDID.</td></tr>
+  <tr><td><code>--platform</code></td><td>none</td><td><code>android</code> or <code>ios</code>. A simulator is never granted without it or <code>--device</code>.</td></tr>
 </table>
 <p>Durations: <code>90s</code>, <code>10m</code>, <code>1h30m</code>, <code>2d</code> (units ms, s, m, h, d, w).</p>
 

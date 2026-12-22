@@ -21,10 +21,21 @@ CREATE TABLE IF NOT EXISTS slots (
   state TEXT NOT NULL, device TEXT,
   requested_at INTEGER NOT NULL, granted_at INTEGER, released_at INTEGER, deadline INTEGER,
   heartbeat_at INTEGER NOT NULL, holder_pid INTEGER, command TEXT, exit_code INTEGER,
-  end_reason TEXT, child_pgid INTEGER);
+  end_reason TEXT, child_pgid INTEGER, platform TEXT);
 CREATE INDEX IF NOT EXISTS slots_state ON slots(state);
 CREATE TABLE IF NOT EXISTS blocked (at INTEGER NOT NULL, agent TEXT NOT NULL, command TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+";
+
+/// The platform rule of `accepts`, enforced by the database too: an older devq or devq-live that shares
+/// the file knows nothing about platforms, and its grant of a wrong one is dropped here.
+const TRIGGER: &str = "
+CREATE TRIGGER IF NOT EXISTS slots_platform BEFORE UPDATE OF state ON slots
+WHEN OLD.state='waiting' AND NEW.state='active' AND NOT COALESCE(
+  (SELECT CASE WHEN NEW.platform IS NOT NULL THEN kind=NEW.platform
+               ELSE NEW.want_device IS NOT NULL OR kind!='ios' END
+   FROM devices WHERE serial=NEW.device), 1)
+BEGIN SELECT RAISE(IGNORE); END;
 ";
 
 pub fn now_ms() -> i64 {
@@ -61,9 +72,11 @@ pub fn open(home: &Path) -> Res<Connection> {
 fn is_ready(conn: &Connection) -> bool {
     let wal = conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).is_ok_and(|m| m == "wal");
     wal && conn
-        .query_row("SELECT COUNT(*) FROM pragma_table_info('slots') WHERE name='child_pgid'", [], |r| r.get::<_, i64>(0))
-        .is_ok_and(|n| n == 1)
-        && conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='blocked'", [], |r| r.get::<_, i64>(0)).is_ok_and(|n| n == 1)
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('slots') WHERE name IN ('child_pgid','platform')", [], |r| r.get::<_, i64>(0))
+        .is_ok_and(|n| n == 2)
+        && conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('blocked','slots_platform')", [], |r| r.get::<_, i64>(0))
+            .is_ok_and(|n| n == 2)
 }
 
 fn is_busy(e: &rusqlite::Error) -> bool {
@@ -75,15 +88,19 @@ fn init(conn: &mut Connection) -> Result<String, rusqlite::Error> {
     let mode = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
     let t = Transaction::new(conn, TransactionBehavior::Immediate)?;
     t.execute_batch(SCHEMA)?;
-    let has: i64 = t.query_row("SELECT COUNT(*) FROM pragma_table_info('slots') WHERE name='child_pgid'", [], |r| r.get(0))?;
-    if has == 0 {
-        // pre-existing dbs; tolerate a concurrent upgrader ("duplicate column")
-        if let Err(e) = t.execute("ALTER TABLE slots ADD COLUMN child_pgid INTEGER", []) {
-            if !e.to_string().contains("duplicate column") {
-                return Err(e);
+    // columns added after the first release
+    for (name, kind) in [("child_pgid", "INTEGER"), ("platform", "TEXT")] {
+        let has: i64 = t.query_row("SELECT COUNT(*) FROM pragma_table_info('slots') WHERE name=?", [name], |r| r.get(0))?;
+        if has == 0 {
+            // tolerate a concurrent upgrader ("duplicate column")
+            if let Err(e) = t.execute(&format!("ALTER TABLE slots ADD COLUMN {name} {kind}"), []) {
+                if !e.to_string().contains("duplicate column") {
+                    return Err(e);
+                }
             }
         }
     }
+    t.execute_batch(TRIGGER)?;
     t.commit()?;
     Ok(mode)
 }
@@ -101,6 +118,8 @@ pub struct NewSlot {
     pub purpose: String,
     pub description: String,
     pub want_device: Option<String>,
+    /// `android` or `ios`; `None` = anything that is not a simulator, or whatever `want_device` names.
+    pub platform: Option<String>,
     pub expect_secs: i64,
     pub max_secs: i64,
     /// Set at enqueue by `devq run` so orphan detection covers waiting slots too.
@@ -130,10 +149,11 @@ pub struct Slot {
     pub exit_code: Option<i64>,
     pub end_reason: Option<String>,
     pub child_pgid: Option<i64>,
+    pub platform: Option<String>,
 }
 
 const COLS: &str = "id,agent,purpose,description,want_device,expect_secs,max_secs,state,device,\
-requested_at,granted_at,released_at,deadline,heartbeat_at,holder_pid,command,exit_code,end_reason,child_pgid";
+requested_at,granted_at,released_at,deadline,heartbeat_at,holder_pid,command,exit_code,end_reason,child_pgid,platform";
 
 fn slot_from(r: &rusqlite::Row) -> rusqlite::Result<Slot> {
     Ok(Slot {
@@ -156,6 +176,7 @@ fn slot_from(r: &rusqlite::Row) -> rusqlite::Result<Slot> {
         exit_code: r.get(16)?,
         end_reason: r.get(17)?,
         child_pgid: r.get(18)?,
+        platform: r.get(19)?,
     })
 }
 
@@ -167,9 +188,9 @@ fn slots_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
 
 pub fn enqueue(conn: &Connection, s: &NewSlot, now: i64) -> Res<i64> {
     conn.execute(
-        "INSERT INTO slots(agent,purpose,description,want_device,expect_secs,max_secs,state,requested_at,heartbeat_at,holder_pid,command)
-         VALUES(?,?,?,?,?,?,'waiting',?,?,?,?)",
-        params![s.agent, s.purpose, s.description, s.want_device, s.expect_secs, s.max_secs, now, now, s.holder_pid, s.command],
+        "INSERT INTO slots(agent,purpose,description,want_device,platform,expect_secs,max_secs,state,requested_at,heartbeat_at,holder_pid,command)
+         VALUES(?,?,?,?,?,?,?,'waiting',?,?,?,?)",
+        params![s.agent, s.purpose, s.description, s.want_device, s.platform, s.expect_secs, s.max_secs, now, now, s.holder_pid, s.command],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -241,6 +262,16 @@ fn end(conn: &Connection, id: i64, now: i64, reason: &str) -> Res<()> {
     Ok(())
 }
 
+/// Whether a waiting slot may be given this device. A simulator is only handed to a request that
+/// asked for it (`--platform ios` or `--device`), so Android work never lands on one.
+fn accepts(s: &Slot, serial: &str, kind: &str) -> bool {
+    s.want_device.as_deref().is_none_or(|w| w == serial)
+        && match &s.platform {
+            Some(p) => p == kind,
+            None => s.want_device.is_some() || kind != "ios",
+        }
+}
+
 /// Reap then allocate. Call inside `immediate`.
 pub fn tick(conn: &Connection, now: i64) -> Res<()> {
     // A running `devq run` child gets a 5s SIGTERM grace after the deadline before the hard reap.
@@ -257,21 +288,17 @@ pub fn tick(conn: &Connection, now: i64) -> Res<()> {
         end(conn, s.id, now, "abandoned")?;
     }
 
-    let mut free: Vec<String> = {
+    let mut free: Vec<(String, String)> = {
         let mut st = conn.prepare(
-            "SELECT serial FROM devices WHERE state='online'
+            "SELECT serial,kind FROM devices WHERE state='online'
              AND serial NOT IN (SELECT device FROM slots WHERE state='active') ORDER BY serial",
         )?;
-        let v = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         v
     };
     for s in slots_where(conn, "state='waiting' AND heartbeat_at>=? ORDER BY id", [now - LIVE_MS])? {
-        let pos = match &s.want_device {
-            Some(w) => free.iter().position(|d| d == w),
-            None => (!free.is_empty()).then_some(0),
-        };
-        if let Some(i) = pos {
-            let dev = free.remove(i);
+        if let Some(i) = free.iter().position(|(d, k)| accepts(&s, d, k)) {
+            let (dev, _) = free.remove(i);
             conn.execute(
                 "UPDATE slots SET state='active', device=?1, granted_at=?2, heartbeat_at=?2, deadline=?3 WHERE id=?4",
                 params![dev, now, now + s.max_secs * 1000, s.id],
@@ -373,7 +400,7 @@ pub fn state_json(conn: &Connection, now: i64, window_secs: i64) -> Res<Value> {
         .iter()
         .map(|s| {
             json!({"id": s.id, "device": s.device, "agent": s.agent, "purpose": s.purpose,
-               "description": s.description, "command": s.command, "want_device": s.want_device,
+               "description": s.description, "command": s.command, "want_device": s.want_device, "platform": s.platform,
                "requested_at": s.requested_at, "granted_at": s.granted_at, "released_at": s.released_at,
                "end_reason": s.end_reason, "exit_code": s.exit_code, "expect_secs": s.expect_secs,
                "max_secs": s.max_secs})
@@ -383,7 +410,8 @@ pub fn state_json(conn: &Connection, now: i64, window_secs: i64) -> Res<Value> {
         .iter()
         .map(|s| {
             json!({"id": s.id, "agent": s.agent, "purpose": s.purpose, "description": s.description,
-               "want_device": s.want_device, "requested_at": s.requested_at, "expect_secs": s.expect_secs})
+               "want_device": s.want_device, "platform": s.platform, "requested_at": s.requested_at,
+                   "expect_secs": s.expect_secs})
         })
         .collect();
 
@@ -416,6 +444,7 @@ mod tests {
             purpose: "p".into(),
             description: String::new(),
             want_device: want.map(String::from),
+            platform: None,
             expect_secs: 10,
             max_secs: 60,
             holder_pid: None,
@@ -437,6 +466,53 @@ mod tests {
         release(&c, a, 3).unwrap();
         immediate(&mut c, |c| tick(c, 4)).unwrap();
         assert_eq!(st(&c, b).device.as_deref(), Some("d1"));
+    }
+
+    #[test]
+    fn simulators_only_on_request() {
+        let mut c = test_conn(&[]);
+        c.execute("INSERT INTO devices VALUES('AAAA','ios','','online',0,0)", []).unwrap();
+        let any = enqueue(&c, &ns("any", None), 0).unwrap();
+        let ios = enqueue(&c, &NewSlot { platform: Some("ios".into()), ..ns("i", None) }, 0).unwrap();
+        let android = enqueue(&c, &NewSlot { platform: Some("android".into()), ..ns("a", None) }, 0).unwrap();
+        immediate(&mut c, |c| tick(c, 1)).unwrap();
+        assert_eq!(st(&c, any).state, "waiting");
+        assert_eq!(st(&c, android).state, "waiting");
+        assert_eq!(st(&c, ios).device.as_deref(), Some("AAAA"));
+        release(&c, ios, 2).unwrap();
+        c.execute("INSERT INTO devices VALUES('emulator-5554','android','','online',0,0)", []).unwrap();
+        immediate(&mut c, |c| tick(c, 3)).unwrap();
+        assert_eq!(st(&c, any).device.as_deref(), Some("emulator-5554"));
+        // pinning a UDID needs no --platform; a contradicting one never matches
+        let wrong = enqueue(&c, &NewSlot { platform: Some("android".into()), ..ns("w", Some("AAAA")) }, 3).unwrap();
+        let pinned = enqueue(&c, &ns("p", Some("AAAA")), 3).unwrap();
+        immediate(&mut c, |c| tick(c, 4)).unwrap();
+        assert_eq!(st(&c, wrong).state, "waiting");
+        assert_eq!(st(&c, pinned).state, "active");
+    }
+
+    #[test]
+    fn database_drops_cross_platform_grants_from_older_binaries() {
+        let dir = std::env::temp_dir().join(format!("devq-trigger-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = open(&dir).unwrap();
+        c.execute_batch(
+            "INSERT INTO devices VALUES('AAAA','ios','','online',0,0);
+             INSERT INTO devices VALUES('emulator-5554','android','','online',0,0);",
+        )
+        .unwrap();
+        let android = enqueue(&c, &ns("a", None), 0).unwrap();
+        let ios = enqueue(&c, &NewSlot { platform: Some("ios".into()), ..ns("i", None) }, 0).unwrap();
+        // the grant exactly as a pre-platform `tick` writes it
+        let old_grant = |dev: &str, id: i64| {
+            c.execute("UPDATE slots SET state='active', device=?1 WHERE id=?2", params![dev, id]).unwrap();
+            st(&c, id).state
+        };
+        assert_eq!(old_grant("AAAA", android), "waiting");
+        assert_eq!(old_grant("emulator-5554", ios), "waiting");
+        assert_eq!(old_grant("emulator-5554", android), "active");
+        assert_eq!(old_grant("AAAA", ios), "active");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

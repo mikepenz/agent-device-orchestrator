@@ -2,7 +2,7 @@
 name = "devq"
 version = "0.4.0"
 edition = "2021"
-description = "Serialise access to shared Android devices between AI agents: queue, run, and watch device slots"
+description = "Serialise access to shared Android devices and iOS simulators between AI agents: queue, run, and watch device slots"
 license = "Apache-2.0"
 repository = "https://github.com/mikepenz/agent-device-orchestrator"
 readme = "README.md"

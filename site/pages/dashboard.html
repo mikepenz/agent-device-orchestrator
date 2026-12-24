@@ -1,20 +1,74 @@
 <h1>Live dashboard</h1>
-<p class="lead">A desktop app for devices, queue, timeline and the run log.</p>
+<p class="lead"><code>devq-live</code> is an optional desktop app that shows who holds which device, who is waiting, and what ran before.</p>
 
 <figure class="shot">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/dashboard-dark.png">
     <img src="art/dashboard-light.png" width="3200" height="2600" alt="devq-live: three devices with holders and progress bars, a two-entry queue, a one-hour timeline, stats and the run log">
   </picture>
+  <figcaption>devq-live with simulated data.</figcaption>
 </figure>
 
-<h2 id="app">The devq-live app</h2>
-<p><code>devq-live</code> is a separate desktop app. It reads the same database directly, so it needs no server or port.</p>
-<p>On macOS, install it with Homebrew: <code>brew install --cask mikepenz/tap/devq-live</code> (this also installs the <code>devq</code> CLI). Otherwise download it from the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases">releases page</a>: a signed and notarized <code>devq-live-&lt;version&gt;-&lt;target&gt;</code> archive with <code>devq-live.app</code> (macOS, <code>aarch64-apple-darwin</code> or <code>x86_64-apple-darwin</code>), or a <code>devq-live-&lt;version&gt;-&lt;target&gt;.deb</code> (Linux, <code>x86_64-unknown-linux-gnu</code> or <code>aarch64-unknown-linux-gnu</code>). There is no Windows app and no start-at-login option. From a checkout, run <code>cargo run -p devq-live</code>.</p>
-<p>The app shows Devices, Queue, Timeline (1h, 6h, 24h), a stat strip, the Runs log, and per-device and per-agent tables. Blocked hook attempts appear too.</p>
+<h2 id="install">Install</h2>
+<h3 class="sub">macOS</h3>
+<pre><code>brew install --cask mikepenz/tap/devq-live</code></pre>
+<p>This also installs the <code>devq</code> CLI if it is missing.</p>
+<p>Without Homebrew, download the archive from the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases/latest">latest release</a>, extract it, and move <code>devq-live.app</code> to Applications. The app is signed and notarized.</p>
+<table>
+  <tr><th>Mac</th><th>File</th></tr>
+  <tr><td>Apple silicon</td><td><code>devq-live-&lt;version&gt;-aarch64-apple-darwin.tar.gz</code></td></tr>
+  <tr><td>Intel</td><td><code>devq-live-&lt;version&gt;-x86_64-apple-darwin.tar.gz</code></td></tr>
+</table>
 
-<h2 id="sql">Query the database</h2>
-<p>The database is plain SQLite. Hold time per agent:</p>
-<pre><code>sqlite3 ~/.devq/devq.db "SELECT agent, COUNT(*) AS grants, SUM(released_at - granted_at) / 1000.0 AS held_s
-  FROM slots WHERE released_at IS NOT NULL AND granted_at IS NOT NULL GROUP BY agent ORDER BY held_s DESC"</code></pre>
-<p>Columns of <code>slots</code> include <code>state</code>, <code>end_reason</code> (<code>released</code>, <code>timeout</code>, <code>orphaned</code>, <code>cancelled</code>, <code>abandoned</code>), <code>command</code> and <code>exit_code</code>. Times are unix milliseconds.</p>
+<h3 class="sub">Debian and Ubuntu</h3>
+<p>Download the package from the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases/latest">latest release</a>.</p>
+<table>
+  <tr><th>CPU</th><th>File</th></tr>
+  <tr><td>x86-64</td><td><code>devq-live-&lt;version&gt;-x86_64-unknown-linux-gnu.deb</code></td></tr>
+  <tr><td>ARM64</td><td><code>devq-live-&lt;version&gt;-aarch64-unknown-linux-gnu.deb</code></td></tr>
+</table>
+<p>Then install it from the download folder:</p>
+<pre><code>sudo apt install ./devq-live-*.deb</code></pre>
+<p>The package does not include the CLI. <a href="install.html#cli">Install that separately</a>.</p>
+
+<h3 class="sub">Windows</h3>
+<p>There is no Windows app. Use <code>devq status</code> instead.</p>
+
+<h2 id="open">Open it</h2>
+<p>Start <b>devq-live</b> from Applications or your app menu, or from a terminal:</p>
+<pre><code>open -a devq-live   # macOS
+devq-live           # Linux</code></pre>
+<p>There is no server, port or setup. The app reads the same database as the CLI. To see something move, run this while it is open (needs a free device):</p>
+<pre><code>devq run --agent me --purpose "dashboard test" -- sleep 20</code></pre>
+
+<h2 id="screen">What you see</h2>
+<table>
+  <tr><th>Section</th><th>Shows</th></tr>
+  <tr><td>Devices</td><td>Who holds each device, why, and the time left. Idle devices are hidden.</td></tr>
+  <tr><td>Queue</td><td>Who is waiting, in order.</td></tr>
+  <tr><td>Timeline</td><td>Runs per device. Click a bar for details.</td></tr>
+  <tr><td>Statistics</td><td>Waits, hold times, timeouts and orphans.</td></tr>
+  <tr><td>Runs</td><td>Every run, with filters and search. Click a row for details.</td></tr>
+  <tr><td>Per device, per agent</td><td>Totals for each.</td></tr>
+  <tr><td>Blocked attempts</td><td>Commands stopped by the <a href="agents.html#hook">hook</a>.</td></tr>
+</table>
+<p>Switch between the last 1, 6 or 24 hours at the top right.</p>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+  <tr><th>Problem</th><th>Fix</th></tr>
+  <tr><td>No devices</td><td>Run <code>devq devices</code>. The app does not look for devices itself; it shows what the last <code>devq</code> command found.</td></tr>
+  <tr><td>A device is missing</td><td>It has had no activity in the selected window. <code>devq devices</code> lists the whole pool.</td></tr>
+  <tr><td>Top right says "simulator"</td><td>The app could not read the database and is showing made-up data. Update the CLI and the app to the same version.</td></tr>
+  <tr><td>Wrong or empty data</td><td>If you use a custom <code>DEVQ_HOME</code>, export it in your shell profile and restart the app.</td></tr>
+  <tr><td><code>devq live</code> is gone</td><td>The app replaced it in 0.5.0, along with <code>devq service</code>.</td></tr>
+</table>
+
+<h2 id="sql">Query the data yourself</h2>
+<p>The database is plain SQLite. For example, hold time per agent:</p>
+<pre><code>sqlite3 ~/.devq/devq.db "
+  SELECT agent, COUNT(*) AS grants, SUM(released_at - granted_at) / 1000.0 AS held_s
+  FROM slots
+  WHERE released_at IS NOT NULL AND granted_at IS NOT NULL
+  GROUP BY agent ORDER BY held_s DESC"</code></pre>
+<p>Useful <code>slots</code> columns: <code>state</code>, <code>command</code>, <code>exit_code</code> and <code>end_reason</code> (<code>released</code>, <code>timeout</code>, <code>orphaned</code>, <code>cancelled</code>, <code>abandoned</code>). Times are unix milliseconds.</p>

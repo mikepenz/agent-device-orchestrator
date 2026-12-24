@@ -1,0 +1,53 @@
+<h1>Install</h1>
+<p class="lead">devq has two parts: the <code>devq</code> CLI, which you need, and the <code>devq-live</code> dashboard app, which is optional.</p>
+
+<h2 id="cli">The CLI</h2>
+<h3 class="sub">Homebrew (macOS and Linux)</h3>
+<pre><code>brew install mikepenz/tap/devq</code></pre>
+<h3 class="sub">Prebuilt archive</h3>
+<p>Download the archive for your system from the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases/latest">latest release</a>, extract it, and put <code>devq</code> on your <code>PATH</code>.</p>
+<table>
+  <tr><th>System</th><th>File ends with</th></tr>
+  <tr><td>macOS, Apple silicon</td><td><code>aarch64-apple-darwin.tar.gz</code></td></tr>
+  <tr><td>macOS, Intel</td><td><code>x86_64-apple-darwin.tar.gz</code></td></tr>
+  <tr><td>Linux, x86-64</td><td><code>x86_64-unknown-linux-gnu.tar.gz</code></td></tr>
+  <tr><td>Linux, ARM64</td><td><code>aarch64-unknown-linux-gnu.tar.gz</code></td></tr>
+  <tr><td>Windows, x86-64</td><td><code>x86_64-pc-windows-msvc.zip</code></td></tr>
+</table>
+<h3 class="sub">Cargo</h3>
+<pre><code>cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq</code></pre>
+<h3 class="sub">Claude Code plugin (macOS and Linux)</h3>
+<p>Installs the skill, and downloads the matching CLI to <code>~/.devq/bin</code> when a session starts.</p>
+<pre><code>/plugin marketplace add mikepenz/agent-device-orchestrator
+/plugin install devq@devq</code></pre>
+<p>To use that CLI outside Claude Code, add <code>~/.devq/bin</code> to your <code>PATH</code>.</p>
+
+<h2 id="app">The dashboard app</h2>
+<p>On macOS:</p>
+<pre><code>brew install --cask mikepenz/tap/devq-live</code></pre>
+<p>For Linux and manual downloads, see <a href="dashboard.html#install">Live dashboard</a>.</p>
+
+<h2 id="check">Check it works</h2>
+<pre><code>devq --version
+devq devices</code></pre>
+<p>Android devices need <code>adb</code>. iOS simulators need macOS with Xcode. Next, <a href="agents.html">set up your agents</a>.</p>
+
+<h2 id="update">Update</h2>
+<pre><code>brew update
+brew upgrade mikepenz/tap/devq
+brew upgrade --cask mikepenz/tap/devq-live   # if you use the app
+devq skills update                           # refresh the installed skill</code></pre>
+<p>Keep the CLI and the app on the same version, since they share a database. The Claude Code plugin updates through <code>/plugin update</code>.</p>
+
+<h2 id="verify">Verify a download</h2>
+<p>Every release has a <code>CHECKSUMS-SHA256.txt</code> and signed build attestations. To check one with the GitHub CLI:</p>
+<pre><code>gh attestation verify &lt;file&gt; --repo mikepenz/agent-device-orchestrator</code></pre>
+
+<h2 id="platforms">Platform support</h2>
+<table>
+  <tr><th>Platform</th><th>Status</th></tr>
+  <tr><td>macOS</td><td>Primary platform, fully tested. The only one with iOS simulators.</td></tr>
+  <tr><td>Linux</td><td>Tested in CI and in a container, without a real device.</td></tr>
+  <tr><td>Windows</td><td>CLI only. It builds, but is untested at runtime.</td></tr>
+</table>
+<p>Known limits on Windows: commands are killed without a grace period, processes left behind by a finished command are not killed, there is no SIGTERM handling, and pid reuse is not detected.</p>

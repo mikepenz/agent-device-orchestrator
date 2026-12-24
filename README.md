@@ -16,79 +16,55 @@
 </p>
 
 <p align="center">
-  <a href="https://mikepenz.github.io/agent-device-orchestrator/">Website</a> &bull;
+  <a href="#install">Install</a> &bull;
   <a href="#quickstart">Quickstart</a> &bull;
-  <a href="#showcase">Showcase</a> &bull;
-  <a href="#reference">Reference</a>
+  <a href="#live-dashboard">Live dashboard</a> &bull;
+  <a href="#documentation">Documentation</a>
 </p>
 
-| | |
-|---|---|
-| **Android, iOS, anything else** | Android emulators and phones, booted iOS simulators, and static resources you name. See [what devq can queue](#what-devq-can-queue). |
-| **No daemon** | Every `devq` process coordinates through one SQLite file in `~/.devq`. The database is the coordinator. |
-| **Fair FIFO queue** | Requests get tickets and are served in order. A pinned request never blocks the ones behind it. |
-| **`devq run`** | Wraps any command, holds the device lock for its lifetime, and kills the whole child process group on `--max`. |
-| **Live dashboard** | The separate `devq-live` desktop app shows devices, queue, timeline and run log. `brew install --cask mikepenz/tap/devq-live` on macOS; a `.deb` for Linux. |
-| **Agent skill** | `devq skills add` teaches Claude Code (and other agent tools) to take a slot before touching a device. |
-| **Optional hook** | `devq hook install` blocks raw `adb` calls that have no slot. A guardrail, not a sandbox. |
+**devq lets several AI agents share a few devices without getting in each other's way.** An agent asks for a device, waits its turn in a fair queue, and holds the device exclusively until its work is done.
 
-## What devq can queue
+- **Android, iOS and more.** Emulators, phones, booted iOS simulators, and [anything else you name](https://mikepenz.github.io/agent-device-orchestrator/devices.html#static).
+- **No daemon.** All processes coordinate through one SQLite file in `~/.devq`.
+- **Built for agents.** A bundled skill teaches them to queue. An optional hook blocks raw `adb` calls that skip it.
+- **Live dashboard.** An optional desktop app shows who holds what, and who is waiting.
 
-| | Android | iOS simulator | Static resource |
+## Install
+
+devq has two parts. You need the CLI; the dashboard is optional.
+
+| | macOS | Linux | Windows |
 |---|---|---|---|
-| Covers | emulators and physical phones | simulators only, no physical iPhones | anything else: a test rig, a board, a port |
-| Joins the pool | by itself, from `adb devices` | by itself once booted (macOS with Xcode) | when you [add it to the config](#static-resources) |
-| Identified by | adb serial | UDID | the name you give it |
-| Ask for it with | `--platform android` | `--platform ios` or `--device <udid>` | `--device <name>` |
-| `devq run` sets | `DEVQ_DEVICE`, `ANDROID_SERIAL` | `DEVQ_DEVICE` | `DEVQ_DEVICE`, `ANDROID_SERIAL` |
-| [Hook](#enforcement-hook) guards | `adb`, `am instrument`, connected tests, `emulator -avd` | `xcrun simctl`, `xcodebuild test` | nothing |
+| **`devq`** (CLI) | `brew install mikepenz/tap/devq` | `brew install mikepenz/tap/devq` | [`.zip`](https://github.com/mikepenz/agent-device-orchestrator/releases/latest)* |
+| **`devq-live`** (dashboard app) | `brew install --cask mikepenz/tap/devq-live` | [`.deb`](https://github.com/mikepenz/agent-device-orchestrator/releases/latest), see [below](#live-dashboard) | not available |
 
-A request without `--platform` or `--device` gets any free Android device **or static resource**, and never a simulator. If you have static resources and need a real Android device, pass `--platform android`.
-
-### Static resources
-
-A static resource is anything that only one agent should use at a time and that devq cannot discover. Name it in `~/.devq/config.toml` (`$DEVQ_HOME/config.toml`). There is no command for this: edit the file.
-
-```toml
-[pool]
-static = ["rig-a", "staging-db"]
-```
-
-It appears on the next `devq` command, is always online, and is not filtered by `include` or `exclude`. Remove the name to take it out of the pool.
-
-```sh
-devq devices                                                        # lists it with kind `static`
-devq run --agent me --purpose "flash rig" --device rig-a -- ./flash.sh
-```
+No Homebrew? See [all install options](https://mikepenz.github.io/agent-device-orchestrator/install.html): prebuilt archives, `cargo`, and the Claude Code plugin.
 
 ## Quickstart
 
-1. Install with Homebrew.
+```sh
+# 1. Teach your agents to use devq (Claude Code; see the docs for other tools)
+devq skills add
 
-   ```sh
-   brew install mikepenz/tap/devq              # the CLI (macOS and Linux)
-   brew install --cask mikepenz/tap/devq-live  # optional: the dashboard app (macOS)
-   ```
+# 2. See which devices are in the pool
+devq devices
 
-   No Homebrew? See [Install](#install) for prebuilt archives and `cargo`.
+# 3. Run a command on the next free Android device
+devq run --agent me --purpose "read model" --platform android -- adb shell getprop ro.product.model
+```
 
-2. Teach your agents to use it.
+`devq run` waits for a device, runs the command with `ANDROID_SERIAL` set, and releases the device afterwards.
 
-   ```sh
-   devq skills add
-   ```
+For several steps by hand, take a slot and give it back yourself:
 
-3. Run something on a device, then watch it.
+```sh
+devq request --agent me --purpose "manual testing"   # prints "<slot> <serial>", e.g. "2 emulator-5554"
+devq release 2
+```
 
-   ```sh
-   devq run --agent me --purpose "read model" -- adb shell getprop ro.product.model
-   ```
+## Live dashboard
 
-   Open the `devq-live` app to watch it (see [Live dashboard](#live-dashboard)).
-
-## Showcase
-
-The dashboard in its simulator mode (`?mock=1`), regenerated by `scripts/readme-art/screenshots.sh`. Sections shown: **Devices**, **Queue**, **Timeline**, stat strip, **Runs**.
+`devq-live` is a desktop app that shows devices, the queue, a timeline and past runs.
 
 <p align="center">
   <picture>
@@ -97,215 +73,32 @@ The dashboard in its simulator mode (`?mock=1`), regenerated by `scripts/readme-
   </picture>
 </p>
 
--------
+**macOS** (also installs the CLI if it is missing):
 
-# Reference
+```sh
+brew install --cask mikepenz/tap/devq-live
+open -a devq-live
+```
 
-| Topic | |
+**Debian and Ubuntu:** download the `devq-live-….deb` for your CPU from the [latest release](https://github.com/mikepenz/agent-device-orchestrator/releases/latest), then:
+
+```sh
+sudo apt install ./devq-live-*.deb
+devq-live
+```
+
+There is nothing to configure. The app reads the same `~/.devq` database as the CLI. More in the [dashboard guide](https://mikepenz.github.io/agent-device-orchestrator/dashboard.html).
+
+## Documentation
+
+| Page | What it covers |
 |---|---|
-| [Install](#install) | From source or git |
-| [Quick start](#quick-start) | Everyday commands |
-| [What devq can queue](#what-devq-can-queue) | Android, iOS simulators, [static resources](#static-resources) |
-| [Commands](#commands) | Flags and subcommands |
-| [iOS simulators](#ios-simulators) | `--platform ios`, `simctl`, `xcodebuild` |
-| [What agents need to know](#what-agents-need-to-know) | Exit codes, `--max`, tickets, orphans |
-| [Config](#config) | `[pool]` in `config.toml` |
-| [Live dashboard](#live-dashboard) | `devq-live` app, SQL |
-| [Agent instructions](#agent-instructions) | Snippet for CLAUDE.md / AGENTS.md |
-| [Skill for agents](#skill-for-agents) | `devq skills` |
-| [Enforcement hook](#enforcement-hook) | `devq hook` |
-| [Platforms](#platforms) | macOS, Linux, Windows |
-| [How it works](#how-it-works) | Design and contract |
-| [Development](#development) | Tests and art scripts |
-
-`devq` is a single-machine orchestrator that lets several AI agents share a limited set of devices (Android emulators and phones, iOS simulators, plus generic "static" resources) through a fair FIFO queue. It has no daemon. Every `devq` process coordinates through one SQLite file in `~/.devq` (override with `DEVQ_HOME`).
-
-## Install
-
-**Homebrew (recommended)**, macOS and Linux:
-
-```sh
-brew install mikepenz/tap/devq              # the CLI
-brew install --cask mikepenz/tap/devq-live  # optional: the dashboard app, macOS only
-```
-
-The CLI and the app are separate installs. The app only reads the queue the CLI writes, so the cask depends on the `devq` formula and installs it too. On Linux, get the app as a `.deb` (see [Live dashboard](#live-dashboard)).
-
-Prebuilt archives for macOS, Linux and Windows are on the [releases page](https://github.com/mikepenz/agent-device-orchestrator/releases) (with `CHECKSUMS-SHA256.txt`). Or build it:
-
-```sh
-cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq
-# or, from a checkout:
-cargo install --path .
-```
-
-## Quick start
-
-```sh
-devq devices                      # what the pool contains
-devq run --agent me --purpose "instrumented tests" -- ./gradlew connectedDebugAndroidTest
-devq request --agent me --purpose "manual poking"   # prints "<slot> <serial>", e.g. "2 emulator-5554"
-devq release 2                                      # give the slot back
-```
-
-## Commands
-
-Slot flags (`request` and `run`):
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--agent <AGENT>` | env `DEVQ_AGENT` | Required (except with `--ticket`). Who is asking. |
-| `--purpose <PURPOSE>` | none | Required (except with `--ticket`). Why. |
-| `--description <DESCRIPTION>` | `""` | What the work does. |
-| `--expect <EXPECT>` | `10m` | Expected hold time. |
-| `--max <MAX>` | `30m` | Hard limit. Must be >= `--expect`, between 1s and 1 year. |
-| `--device <DEVICE>` | any | Pin to one serial or simulator UDID. |
-| `--platform <PLATFORM>` | none | `android` or `ios`. Without it (or `--device`) you get an Android device or static resource, never a simulator. |
-
-Durations: `90s`, `10m`, `1h30m`, `2d` (units ms, s, m, h, d, w).
-
-| Command | Options | What it does |
-|---|---|---|
-| `devq request` | slot flags (`--agent`/`--purpose` optional with `--ticket`), `--wait <WAIT>`, `--ticket <TICKET>`, `--json` | Queue for a device and block until granted. Prints `<slot> <serial>`, or `{"slot":id,"device":serial}` with `--json`. |
-| `devq release <ID>` | none | Release an active slot or cancel a waiting one. |
-| `devq run -- <CMD>...` | slot flags | Acquire, run the command, release. Exits with the command's exit code. |
-| `devq status` | `--json` | Devices, holders and queue. |
-| `devq devices` | `--json` | Pool contents (serial, kind, state, model). |
-| `devq skills` | `list`, `add`, `update`, `remove` | Install and manage the bundled agent skill. |
-| `devq hook` | `install`, `uninstall`, `test <COMMAND>`, `--strict` | Optional guardrail against raw adb. |
-
-## iOS simulators
-
-On macOS with Xcode, every **booted** iOS simulator joins the pool by itself: kind `ios`, the UDID as serial, `name (iOS x.y)` as model. Shut it down and it goes offline. devq never boots simulators, and physical iPhones, watchOS, tvOS and visionOS are not included.
-
-```sh
-devq devices                                                # lists booted simulators
-devq run --agent me --purpose "smoke" --platform ios -- \
-  sh -c 'xcrun simctl launch "$DEVQ_DEVICE" com.example.app'
-devq run --agent me --purpose "ui tests" --platform ios -- \
-  sh -c 'xcodebuild test -scheme App -destination "platform=iOS Simulator,id=$DEVQ_DEVICE"'
-```
-
-- A simulator is only granted to `--platform ios` or `--device <udid>`, so `adb` work never lands on one.
-- `simctl` and `xcodebuild` take the device as an argument: pass `$DEVQ_DEVICE`, never `booted`.
-- Upgrade `devq` and `devq-live` together. An older one sharing the database does not know simulators: it cannot grant them across platforms, but an older `devq` can show them offline for a few seconds.
-
-## What agents need to know
-
-- **Exit codes.** `0` granted (for `run`, the command's own code). `75` means `--wait` expired. `request` prints `ticket <id>`, and you must re-run with `--ticket <id>` within about 30s to keep your queue position. `2` is bad arguments. `1` is an unknown or already finished slot (`release`) or another error. `run` also returns 127 if the command cannot start, 124 if `--max` killed a command that otherwise exited 0, and 128+signal for a signalled child.
-- **Environment for the child.** `devq run` sets `DEVQ_DEVICE`, `DEVQ_SLOT` and `ANDROID_SERIAL`. For a simulator `ANDROID_SERIAL` is removed instead.
-- **`--max` is enforced.** `devq run` sends SIGTERM to the command's process group, then SIGKILL 5s later. The slot ends with reason `timeout`. A slot taken with `request` has no child, so it is simply ended as `timeout` once `--max` passes, by whichever `devq` process polls next.
-- **Background processes die with the command.** The command runs in its own process group. When the leader exits, `devq` sends SIGTERM and then SIGKILL to the rest of the group before it frees the device.
-- **Orphan detection.** `devq run` records its pid. If `devq` is killed (for example `kill -9`), the next `devq` process that polls notices the dead pid, kills the command's process group and ends the slot as `orphaned`. This covers waiting `run` slots too. Slots from `request` have no pid, so only `--max` frees them.
-- **Waiters must keep polling.** Polling is what keeps a ticket alive. A ticket not polled for 8s is skipped when devices are handed out, and one not polled for 30s is ended as `abandoned`.
-- **The lock is advisory.** Nothing stops a process from running `adb` against a device it does not hold. Always target `$ANDROID_SERIAL` (`adb -s "$ANDROID_SERIAL" ...`), never "whatever is attached".
-- **No stdin.** The child's stdin is `/dev/null`. Ctrl-C and SIGTERM sent to `devq` are forwarded to the child's group. While still waiting in the queue they cancel the slot (exit 130 or 143).
-
-## Config
-
-`$DEVQ_HOME/config.toml`, optional. Globs support `*`.
-
-```toml
-[pool]
-include = ["emulator-*"]    # empty means everything found; this example also hides simulators (match their UDIDs to keep them)
-exclude = ["emulator-5556"]
-static  = ["rig-a"]         # non-adb resources, always online
-```
-
-See [static resources](#static-resources). Unknown keys or a malformed file are an error. A leftover `[live]` section from before the app is ignored. The file is re-read on every command.
-
-## Live dashboard
-
-`devq-live` is a separate desktop app that reads the same database directly. It needs no server or port, and `devq` does not have to be running.
-
-On macOS, install it with Homebrew: `brew install --cask mikepenz/tap/devq-live` (this also installs the `devq` CLI). Otherwise download it from the [releases page](https://github.com/mikepenz/agent-device-orchestrator/releases): a signed and notarized `devq-live-<version>-<target>` archive containing `devq-live.app` (macOS, `aarch64-apple-darwin` or `x86_64-apple-darwin`), or a `devq-live-<version>-<target>.deb` (Linux, `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`). There is no Windows app, and no start-at-login option. From a checkout, run it with `cargo run -p devq-live`.
-
-The app shows Devices, Queue, Timeline (1h, 6h, 24h), a stat strip, the Runs log, and Per device and Per agent tables. Blocked hook attempts also appear.
-
-The database is plain SQLite, so you can analyse it directly. Hold time per agent:
-
-```sh
-sqlite3 ~/.devq/devq.db "SELECT agent, COUNT(*) AS grants, SUM(released_at - granted_at) / 1000.0 AS held_s
-  FROM slots WHERE released_at IS NOT NULL AND granted_at IS NOT NULL GROUP BY agent ORDER BY held_s DESC"
-```
-
-Columns of `slots` include `state`, `end_reason` (`released`, `timeout`, `orphaned`, `cancelled`, `abandoned`), `command`, `exit_code`; times are unix milliseconds.
-
-## Agent instructions
-
-Paste into CLAUDE.md or AGENTS.md.
-
-```markdown
-## Devices (devq)
-- Never touch an emulator, simulator or phone without a devq slot. Devices are shared with other agents.
-- Wrap device work: `devq run --agent <name> --purpose "<why>" --description "<what>" --expect <d> --max <d> -- <cmd>`
-- Inside the command, use `$ANDROID_SERIAL` (`adb -s "$ANDROID_SERIAL" ...`). Never rely on the default device.
-- iOS: add `--platform ios` and use `"$DEVQ_DEVICE"` (`sh -c 'xcrun simctl ... "$DEVQ_DEVICE" ...'`). Never `booted`.
-- Interactive sessions: `devq request --agent <name> --purpose "<why>" --wait 25s`. Exit 75 prints `ticket <id>`.
-  Resume at once with `devq request --ticket <id> --wait 25s` (no `--agent`/`--purpose` needed), and repeat until it exits 0.
-- A granted request prints `<slot> <serial>`. Use that serial, and always run `devq release <slot>` when done.
-- Set `--expect` to a realistic duration and `--max` to the longest you can tolerate. `--max` kills the command.
-- `devq status` shows who holds what.
-```
-
-## Skill for agents
-
-The skill teaches Claude Code agents to use `devq` correctly. It ships inside the binary, so the installed copy always matches the CLI version.
-
-```sh
-devq skills add              # global: ~/.claude/skills/devq/SKILL.md
-devq skills add --project    # this project: ./.claude/skills/devq/SKILL.md
-devq skills add --dir <path> # other agent tools: <path>/devq/SKILL.md
-devq skills list             # not installed / installed / outdated / modified locally
-devq skills update           # refresh outdated copies (modified ones are skipped)
-devq skills remove           # delete an unmodified copy (--force for edited ones)
-```
-
-`add` and `remove` refuse to touch a hand-edited or foreign `SKILL.md` unless you pass `--force`. The source is [`skills/devq/SKILL.md`](skills/devq/SKILL.md).
-
-### Claude Code plugin
-
-The repo is also a Claude Code plugin marketplace. The plugin ships the same skill and, on session start, installs the matching `devq` release (checksum-verified, plus its build attestation when an authenticated `gh` is installed; macOS and Linux) to `~/.devq/bin` if it is missing or outdated. Updates arrive through `/plugin update`.
-
-```
-/plugin marketplace add mikepenz/agent-device-orchestrator
-/plugin install devq@devq
-```
-
-The plugin version must equal the crate version (checked in CI). Other agent tools keep using `devq skills add`.
-
-## Enforcement hook
-
-A skill is advisory, and terse prompts ("install the debug apk") often skip it. The optional hook blocks raw device commands that have no slot and tells the agent how to use `devq`.
-
-```sh
-devq hook install                       # global, Claude Code (--project, --dir <PATH>, --target claude|codex|gemini)
-devq hook install --deny-rules          # claude only: also add static permissions.deny backstop rules
-devq hook install --strict              # internal errors block instead of passing
-devq hook test "adb shell getprop"      # prints allow or deny (+ reason) without reading stdin
-devq hook uninstall                     # removes exactly what install added
-```
-
-- Install is idempotent and keeps every other key in the settings file. It targets `.claude/settings.json`, `~/.codex/hooks.json` or Gemini `settings.json`.
-- The hook reads the PreToolUse/BeforeTool JSON on stdin. Exit 2 means blocked, and the stderr text is shown to the model. All three agent CLIs treat it that way.
-- It flags `adb` calls (except `adb devices`, `adb version`, `adb help`), `am instrument`, `gradlew ... connected*Test`, `emulator -avd`, `xcrun simctl` calls that touch a device (not `list`, `help`, `create` or `boot`) and `xcodebuild test` on a simulator, including inside `sh -c`, pipes, `sudo` and similar wrappers.
-- It allows a command that runs under `devq run ... --`, or a call naming a device that has an active slot (`adb -s <serial>`, `ANDROID_SERIAL=<serial>`, `simctl <cmd> <udid>`, `-destination id=<udid>`). `booted` and `all` are always blocked. Per-agent slots are enforced when `DEVQ_AGENT` is set.
-- On internal errors it fails open by default; `--strict` fails closed. Each block is recorded and shown on the dashboard. About 17 ms per call.
-- **Guardrail, not a sandbox.** Known gaps: scripts or `python -c` that call adb internally, `$(which adb)` and `$ADB`, gradle task abbreviations such as `cAT`, and any slot counts when `DEVQ_AGENT` is unset.
-- **Codex:** hooks need to be trusted once through its `/hooks` UI; `install` prints a note.
-- **Gemini:** the Codex and Gemini formats are unverified against a live CLI.
-
-## Platforms
-
-- **macOS** is the primary, fully tested platform, and the only one with iOS simulators (needs Xcode).
-- **Linux** is tested in a Linux container without a device (`scripts/linux-container.sh` via Apple `container`, plus CI on ubuntu: build, tests, `scripts/smoke-linux.sh`).
-- **Windows** is compile-checked with the gnu target (`cargo check --target x86_64-pc-windows-gnu`); the MSVC toolchain and the runtime are untested. The `.sh` test scripts need WSL or Git Bash. Known limitations: commands are force-killed with no grace period, there is no SIGTERM handling, grandchildren of an exited leader are not killed, and pid reuse is not detected.
-
-## How it works
-
-- The coordinator is a SQLite file (`$DEVQ_HOME/devq.db`, WAL mode). A tick under the database lock reaps timeouts, orphaned pids and abandoned waiters, then hands free devices to the oldest compatible request.
-- The `devq-live` app (`src-tauri/`) reads the same database and never runs `adb`: the device list is as fresh as the last `devq` command. There is no daemon.
-- Contracts and phase history: [`docs/TASKS.md`](docs/TASKS.md). Dashboard tokens, layout and motion rules: [`design/NOTES.md`](design/NOTES.md).
+| [Install](https://mikepenz.github.io/agent-device-orchestrator/install.html) | Every install option, updating, platform support |
+| [Commands](https://mikepenz.github.io/agent-device-orchestrator/commands.html) | Commands, flags, exit codes |
+| [Devices and config](https://mikepenz.github.io/agent-device-orchestrator/devices.html) | Android, iOS simulators, static resources, `config.toml` |
+| [Live dashboard](https://mikepenz.github.io/agent-device-orchestrator/dashboard.html) | Install, reading the screen, troubleshooting, SQL |
+| [Agent setup](https://mikepenz.github.io/agent-device-orchestrator/agents.html) | Skill, `AGENTS.md` snippet, enforcement hook |
+| [How it works](https://mikepenz.github.io/agent-device-orchestrator/how-it-works.html) | Queue, timeouts, orphan detection |
 
 ## Development
 
@@ -313,7 +106,11 @@ devq hook uninstall                     # removes exactly what install added
 cargo test
 scripts/e2e.sh        # needs a running emulator (emulator-5554)
 scripts/linux-container.sh  # Linux build, tests and smoke test (Apple `container`)
+cargo run -p devq-live      # the dashboard app
+python3 site/build.py       # the docs site, into site/_site
 ```
+
+Contracts and phase history: [`docs/TASKS.md`](docs/TASKS.md). Dashboard design rules: [`design/NOTES.md`](design/NOTES.md).
 
 ### Supply chain
 
@@ -335,4 +132,4 @@ python3 scripts/readme-art/hero.py        # art/hero-light.svg, art/hero-dark.sv
 scripts/readme-art/screenshots.sh         # art/dashboard-*.png (needs Chrome; CHROME=... to override)
 ```
 
-\* Windows is compile-checked only, see [Platforms](#platforms).
+\* Windows is compile-checked only, see [platform support](https://mikepenz.github.io/agent-device-orchestrator/install.html#platforms).

@@ -1,0 +1,44 @@
+<h1>Devices and config</h1>
+<p class="lead">Android devices and booted iOS simulators join the pool by themselves. Anything else you add by name.</p>
+
+<h2 id="kinds">What devq can queue</h2>
+<table>
+  <tr><th>Kind</th><th>Joins the pool</th><th>Ask for it with</th></tr>
+  <tr><td>Android emulator or phone</td><td>When <code>adb</code> sees it</td><td><code>--platform android</code></td></tr>
+  <tr><td>iOS simulator</td><td>When it is booted</td><td><code>--platform ios</code></td></tr>
+  <tr><td>Static resource</td><td>When you <a href="#static">add it</a></td><td><code>--device &lt;name&gt;</code></td></tr>
+</table>
+<p>To pin one specific device, pass its serial or simulator UDID to <code>--device</code>. <code>devq devices</code> lists them.</p>
+<p><b>Without <code>--platform</code> or <code>--device</code></b> you get any free Android device or static resource, never a simulator.</p>
+
+<h2 id="ios">iOS simulators</h2>
+<p>Needs macOS with Xcode. Boot the simulator yourself; devq never does. Physical iPhones, watchOS, tvOS and visionOS are not supported.</p>
+<p><code>simctl</code> and <code>xcodebuild</code> need the device as an argument. Pass <code>$DEVQ_DEVICE</code>, never <code>booted</code>:</p>
+<pre><code>devq run --agent me --purpose "smoke" --platform ios -- \
+  sh -c 'xcrun simctl launch "$DEVQ_DEVICE" com.example.app'
+
+devq run --agent me --purpose "ui tests" --platform ios -- \
+  sh -c 'xcodebuild test -scheme App -destination "platform=iOS Simulator,id=$DEVQ_DEVICE"'</code></pre>
+
+<h2 id="static">Static resources</h2>
+<p>Use these for anything only one agent may use at a time: a test rig, a board, a staging database. Add the name to <code>~/.devq/config.toml</code>:</p>
+<pre><code>[pool]
+static = ["rig-a", "staging-db"]</code></pre>
+<p>Then hold it like a device:</p>
+<pre><code>devq run --agent me --purpose "flash rig" --device rig-a -- ./flash.sh</code></pre>
+<p>Static resources always count as online. The <a href="agents.html#hook">hook</a> does not guard them.</p>
+
+<h2 id="config">Config file</h2>
+<p>Optional, at <code>~/.devq/config.toml</code>. Changes apply on the next command.</p>
+<table>
+  <tr><th>Key in <code>[pool]</code></th><th>Meaning</th></tr>
+  <tr><td><code>include</code></td><td>Only use devices that match. Empty means all.</td></tr>
+  <tr><td><code>exclude</code></td><td>Never use devices that match.</td></tr>
+  <tr><td><code>static</code></td><td>Names of static resources. Not affected by the other two.</td></tr>
+</table>
+<pre><code>[pool]
+include = ["emulator-*"]
+exclude = ["emulator-5556"]
+static  = ["rig-a"]</code></pre>
+<p>Patterns match the serial or UDID, and <code>*</code> is a wildcard. The <code>include</code> above therefore also hides iOS simulators. Unknown keys are an error.</p>
+<p>To move the config and database elsewhere, set <code>DEVQ_HOME</code>.</p>

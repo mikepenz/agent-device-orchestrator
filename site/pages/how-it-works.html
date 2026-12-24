@@ -1,27 +1,33 @@
 <h1>How it works</h1>
-<p class="lead">One SQLite file is the coordinator. Every <code>devq</code> process reads and writes it.</p>
+<p class="lead">There is no daemon. Every <code>devq</code> process coordinates through one SQLite file, <code>~/.devq/devq.db</code>.</p>
 
-<h2 id="coordinator">The coordinator</h2>
+<h2 id="queue">The queue</h2>
+<ol>
+  <li>A request gets a ticket and joins the queue.</li>
+  <li>While it waits, its process keeps polling the database.</li>
+  <li>Each poll cleans up expired slots, then gives free devices to the oldest requests they fit.</li>
+</ol>
+<p>A request pinned to a busy device never blocks the ones behind it. A ticket that stops polling is skipped after 8s and ends as <code>abandoned</code> after 30s.</p>
+
+<h2 id="slots">When a slot ends</h2>
+<table>
+  <tr><th>Reason</th><th>What happened</th></tr>
+  <tr><td><code>released</code></td><td>The command finished, or someone ran <code>devq release</code>.</td></tr>
+  <tr><td><code>timeout</code></td><td><code>--max</code> passed.</td></tr>
+  <tr><td><code>orphaned</code></td><td>The <code>devq run</code> process died, for example from <code>kill -9</code>.</td></tr>
+  <tr><td><code>cancelled</code></td><td>The request was cancelled while waiting.</td></tr>
+  <tr><td><code>abandoned</code></td><td>The waiting ticket stopped polling.</td></tr>
+</table>
+
+<h2 id="cleanup">What gets killed</h2>
+<p><code>devq run</code> starts your command in its own process group, so nothing is left running on the device:</p>
 <ul>
-  <li>The state lives in <code>$DEVQ_HOME/devq.db</code> (default <code>~/.devq</code>), in WAL mode.</li>
-  <li>A tick under the database lock reaps timeouts, orphaned pids and abandoned waiters, then hands free devices to the oldest compatible request.</li>
-  <li>The <code>devq-live</code> app reads the same database. There is no daemon.</li>
+  <li><b>At <code>--max</code></b> the group gets SIGTERM, then SIGKILL 5s later.</li>
+  <li><b>When the command exits</b>, any background processes it left are killed before the device is freed.</li>
+  <li><b>If <code>devq</code> itself dies</b>, the next <code>devq</code> process notices and kills the group.</li>
 </ul>
-<p>Waiting is polling. A ticket that is not polled for 8s is skipped when devices are handed out, and one not polled for 30s ends as <code>abandoned</code>.</p>
+<p>Ctrl-C and SIGTERM are forwarded to the command.</p>
+<p>A slot from <code>devq request</code> has no process to watch. If you forget to release it, only <code>--max</code> frees it.</p>
 
-<h2 id="slots">Slots and limits</h2>
-<ul>
-  <li><b>Expect and max.</b> <code>--expect</code> is the realistic hold time, <code>--max</code> the hard limit. <code>devq run</code> sends SIGTERM to the command's process group at <code>--max</code>, then SIGKILL 5s later.</li>
-  <li><b>Orphans.</b> <code>devq run</code> records its pid. If it is killed, the next <code>devq</code> process notices, kills the group and ends the slot as <code>orphaned</code>.</li>
-  <li><b>Advisory lock.</b> Nothing stops a process from running <code>adb</code> against a device it does not hold. Use the <a href="agents.html#hook">hook</a> as a guardrail.</li>
-</ul>
-
-<h2 id="platforms">Platforms</h2>
-<ul>
-  <li><b>macOS</b> is the primary, fully tested platform.</li>
-  <li><b>Linux</b> is tested in a Linux container without a device, plus CI on Ubuntu.</li>
-  <li><b>Windows</b> is compile-checked only. Commands are force-killed with no grace period, and grandchildren of an exited leader are not killed.</li>
-</ul>
-
-<h2 id="supply-chain">Supply chain</h2>
-<p>Dependencies are exact pins, no crate younger than 7 days, <code>cargo deny</code> and <code>cargo audit</code> gate CI, and every GitHub Action is pinned to a commit SHA. Details are in the <a href="https://github.com/mikepenz/agent-device-orchestrator#supply-chain">README</a>.</p>
+<h2 id="advisory">The lock is advisory</h2>
+<p>Nothing stops a process from using <code>adb</code> on a device it does not hold. Always target the device you were given, and add the <a href="agents.html#hook">hook</a> as a guardrail.</p>

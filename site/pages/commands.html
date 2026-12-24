@@ -1,54 +1,63 @@
 <h1>Commands</h1>
-<p class="lead">Everyday use is <code>devq run</code>. The rest is for interactive sessions and inspection.</p>
+<p class="lead">Use <code>devq run</code> for a single command, and <code>devq request</code> with <code>devq release</code> for several steps.</p>
 
-<h2 id="everyday">Everyday</h2>
-<pre><code>devq devices                      # what the pool contains
-devq run --agent me --purpose "instrumented tests" -- ./gradlew connectedDebugAndroidTest
-devq request --agent me --purpose "manual poking"   # prints "&lt;slot&gt; &lt;serial&gt;"
-devq release 2                                      # give the slot back</code></pre>
-<p><code>devq run</code> sets <code>ANDROID_SERIAL</code>, <code>DEVQ_DEVICE</code> and <code>DEVQ_SLOT</code> for the command, so use <code>adb -s "$ANDROID_SERIAL"</code> and never "whatever is attached".</p>
-<p>Booted iOS simulators (macOS with Xcode) join the pool too. Ask with <code>--platform ios</code> and pass the UDID on: <code>devq run … --platform ios -- sh -c 'xcrun simctl launch "$DEVQ_DEVICE" com.example.app'</code>. <code>ANDROID_SERIAL</code> is not set for them.</p>
-
-<h2 id="flags">Slot flags</h2>
-<p>For <code>request</code> and <code>run</code>.</p>
+<h2 id="run">Run one command</h2>
+<pre><code>devq run --agent me --purpose "instrumented tests" --platform android -- ./gradlew connectedDebugAndroidTest</code></pre>
+<p>This waits for a device, runs the command, and releases the device. The command gets no stdin, and these variables:</p>
 <table>
-  <tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
-  <tr><td><code>--agent</code></td><td>env <code>DEVQ_AGENT</code></td><td>Who is asking. Required, except with <code>--ticket</code>.</td></tr>
-  <tr><td><code>--purpose</code></td><td>none</td><td>Why. Required, except with <code>--ticket</code>.</td></tr>
-  <tr><td><code>--description</code></td><td><code>""</code></td><td>What the work does.</td></tr>
-  <tr><td><code>--expect</code></td><td><code>10m</code></td><td>Expected hold time.</td></tr>
-  <tr><td><code>--max</code></td><td><code>30m</code></td><td>Hard limit, at least <code>--expect</code>. Enforced.</td></tr>
-  <tr><td><code>--device</code></td><td>any</td><td>Pin to one serial or simulator UDID.</td></tr>
-  <tr><td><code>--platform</code></td><td>none</td><td><code>android</code> or <code>ios</code>. A simulator is never granted without it or <code>--device</code>.</td></tr>
+  <tr><th>Variable</th><th>Value</th></tr>
+  <tr><td><code>DEVQ_DEVICE</code></td><td>Serial, simulator UDID or resource name</td></tr>
+  <tr><td><code>ANDROID_SERIAL</code></td><td>The same value, but unset for iOS simulators</td></tr>
+  <tr><td><code>DEVQ_SLOT</code></td><td>The slot id</td></tr>
 </table>
-<p>Durations: <code>90s</code>, <code>10m</code>, <code>1h30m</code>, <code>2d</code> (units ms, s, m, h, d, w).</p>
+<p><code>adb</code> reads <code>ANDROID_SERIAL</code> by itself. For iOS, see <a href="devices.html#ios">iOS simulators</a>.</p>
 
-<h2 id="reference">Command list</h2>
+<h2 id="request">Hold a device for several steps</h2>
+<pre><code>devq request --agent me --purpose "manual testing"   # prints "&lt;slot&gt; &lt;serial&gt;", e.g. "2 emulator-5554"
+adb -s emulator-5554 shell                           # use the serial it printed
+devq release 2                                       # give it back</code></pre>
+<p>To avoid blocking forever, add <code>--wait 25s</code>. If time runs out, <code>devq</code> exits with 75 and prints <code>ticket &lt;id&gt;</code>. Resume at once to keep your place:</p>
+<pre><code>devq request --ticket &lt;id&gt; --wait 25s</code></pre>
+<p>After 8s without a resume, others can be served first. After 30s the ticket is gone.</p>
+
+<h2 id="reference">All commands</h2>
 <table>
   <tr><th>Command</th><th>What it does</th></tr>
-  <tr><td><code>devq request</code></td><td>Queue for a device and block until granted. Also <code>--wait</code>, <code>--ticket</code>, <code>--json</code>.</td></tr>
-  <tr><td><code>devq release &lt;ID&gt;</code></td><td>Release an active slot or cancel a waiting one.</td></tr>
-  <tr><td><code>devq run -- &lt;CMD&gt;</code></td><td>Acquire, run, release. Exits with the command's exit code.</td></tr>
-  <tr><td><code>devq status</code></td><td>Devices, holders and queue. <code>--json</code> available.</td></tr>
-  <tr><td><code>devq devices</code></td><td>Pool contents: serial, kind, state, model.</td></tr>
-  <tr><td><code>devq skills</code></td><td>Install and manage the bundled agent skill.</td></tr>
-  <tr><td><code>devq hook</code></td><td>Optional guardrail against raw adb.</td></tr>
+  <tr><td><code>devq run -- &lt;cmd&gt;</code></td><td>Get a device, run the command, release.</td></tr>
+  <tr><td><code>devq request</code></td><td>Get a device and keep it. Takes <code>--wait</code>, <code>--ticket</code>, <code>--json</code>.</td></tr>
+  <tr><td><code>devq release &lt;id&gt;</code></td><td>Release a slot, or cancel a waiting one.</td></tr>
+  <tr><td><code>devq status</code></td><td>Devices, holders and queue. Takes <code>--json</code>.</td></tr>
+  <tr><td><code>devq devices</code></td><td>Everything in the pool. Takes <code>--json</code>.</td></tr>
+  <tr><td><code>devq skills</code></td><td>Manage the <a href="agents.html#skill">agent skill</a>.</td></tr>
+  <tr><td><code>devq hook</code></td><td>Manage the <a href="agents.html#hook">enforcement hook</a>.</td></tr>
 </table>
+
+<h2 id="flags">Flags for run and request</h2>
+<table>
+  <tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td><code>--agent</code></td><td><code>$DEVQ_AGENT</code></td><td>Who is asking. Required.</td></tr>
+  <tr><td><code>--purpose</code></td><td></td><td>Why. Required.</td></tr>
+  <tr><td><code>--description</code></td><td>empty</td><td>More detail for the dashboard.</td></tr>
+  <tr><td><code>--platform</code></td><td></td><td><code>android</code> or <code>ios</code>. See <a href="devices.html#kinds">the default</a>.</td></tr>
+  <tr><td><code>--device</code></td><td>any</td><td>One specific serial, UDID or resource name.</td></tr>
+  <tr><td><code>--expect</code></td><td><code>10m</code></td><td>Your estimate. Not enforced.</td></tr>
+  <tr><td><code>--max</code></td><td><code>30m</code></td><td>Hard limit, enforced. Must be at least <code>--expect</code>.</td></tr>
+</table>
+<p><code>--agent</code> and <code>--purpose</code> are not needed with <code>--ticket</code>. Durations look like <code>90s</code>, <code>10m</code>, <code>1h30m</code> or <code>2d</code>, up to a year.</p>
 
 <h2 id="exit-codes">Exit codes</h2>
 <table>
-  <tr><td><code>0</code></td><td>Granted. For <code>run</code>, the command's own code.</td></tr>
-  <tr><td><code>75</code></td><td><code>--wait</code> expired. <code>request</code> prints <code>ticket &lt;id&gt;</code>; re-run with <code>--ticket &lt;id&gt;</code> within about 30s to keep your place.</td></tr>
-  <tr><td><code>2</code></td><td>Bad arguments.</td></tr>
+  <tr><th>Code</th><th>Meaning</th></tr>
+  <tr><td><code>0</code></td><td>Success.</td></tr>
   <tr><td><code>1</code></td><td>Unknown or finished slot, or another error.</td></tr>
-  <tr><td><code>124</code></td><td><code>run</code>: <code>--max</code> killed a command that otherwise exited 0.</td></tr>
-  <tr><td><code>127</code></td><td><code>run</code>: the command could not start.</td></tr>
-  <tr><td><code>128+n</code></td><td><code>run</code>: the child died from signal n.</td></tr>
+  <tr><td><code>2</code></td><td>Bad arguments.</td></tr>
+  <tr><td><code>75</code></td><td><code>--wait</code> ran out. Resume with the printed ticket.</td></tr>
+  <tr><td><code>130</code>, <code>143</code></td><td>Interrupted (Ctrl-C) or terminated while waiting.</td></tr>
 </table>
-
-<h2 id="config">Config</h2>
-<p><code>$DEVQ_HOME/config.toml</code>, optional, re-read on every command. Globs support <code>*</code>. Unknown keys are an error.</p>
-<pre><code>[pool]
-include = ["emulator-*"]    # empty means everything adb reports
-exclude = ["emulator-5556"]
-static  = ["rig-a"]         # non-adb resources, always online</code></pre>
+<p><code>devq run</code> passes on the command's own exit code, and adds:</p>
+<table>
+  <tr><th>Code</th><th>Meaning</th></tr>
+  <tr><td><code>124</code></td><td><code>--max</code> stopped a command that otherwise exited 0.</td></tr>
+  <tr><td><code>127</code></td><td>The command could not start.</td></tr>
+  <tr><td><code>128+n</code></td><td>The command died from signal n.</td></tr>
+</table>

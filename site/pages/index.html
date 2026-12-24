@@ -1,5 +1,5 @@
-<h1>device-pool-orchestrator</h1>
-<p class="lead">A fair queue for shared Android devices and iOS simulators between AI agents. One binary, no daemon. The command is <code>devq</code>.</p>
+<h1>devq</h1>
+<p class="lead">A fair queue that lets several AI agents share a few Android devices and iOS simulators.</p>
 
 <figure>
   <picture>
@@ -8,43 +8,31 @@
   </picture>
 </figure>
 
-<p>Several agents, a few emulators and phones. <code>devq</code> gives each request a ticket, serves them in order, and holds the device for exactly as long as the work runs. Every <code>devq</code> process coordinates through one SQLite file in <code>~/.devq</code>, so there is nothing to start or keep alive.</p>
+<p>An agent asks for a device, waits its turn, and holds the device exclusively until its work is done. There is no daemon to start or keep alive.</p>
 
 <h2 id="quickstart">Quickstart</h2>
-<p>Install with Homebrew.</p>
-<pre><code>brew install mikepenz/tap/devq              # the CLI (macOS and Linux)
-brew install --cask mikepenz/tap/devq-live  # optional: the dashboard app (macOS)</code></pre>
-<p>No Homebrew? Prebuilt archives for macOS, Linux and Windows are on the <a href="https://github.com/mikepenz/agent-device-orchestrator/releases">releases page</a>, or use <code>cargo install --git https://github.com/mikepenz/agent-device-orchestrator --locked devq</code>.</p>
-<p>Teach your agents to use it.</p>
+<p><b>1. Install the CLI</b> (macOS and Linux; <a href="install.html">other options</a>).</p>
+<pre><code>brew install mikepenz/tap/devq</code></pre>
+<p><b>2. Teach your agents to use it.</b> This is for Claude Code; see <a href="agents.html">Agent setup</a> for other tools.</p>
 <pre><code>devq skills add</code></pre>
-<p>Run something on a device, then watch it.</p>
-<pre><code>devq run --agent me --purpose "read model" -- adb shell getprop ro.product.model
-</code></pre>
-<p>Open the <code>devq-live</code> app to watch it (see <a href="dashboard.html">Live dashboard</a>).</p>
+<p><b>3. Run something</b> on the next free Android device.</p>
+<pre><code>devq run --agent me --purpose "read model" --platform android -- adb shell getprop ro.product.model</code></pre>
+<p><b>4. Optional: watch it live</b> with the dashboard app (macOS; <a href="dashboard.html#install">Linux</a>).</p>
+<pre><code>brew install --cask mikepenz/tap/devq-live
+open -a devq-live</code></pre>
 
-<h2 id="features">What you get</h2>
-<table>
-  <tr><td><b>No daemon</b></td><td>The database is the coordinator.</td></tr>
-  <tr><td><b>Fair FIFO queue</b></td><td>Requests get tickets and are served in order. A pinned request never blocks the ones behind it.</td></tr>
-  <tr><td><b><code>devq run</code></b></td><td>Wraps any command, holds the lock for its lifetime, kills the whole process group at <code>--max</code>.</td></tr>
-  <tr><td><b>Live dashboard</b></td><td>Devices, queue, timeline and run log on a local page.</td></tr>
-  <tr><td><b>Agent skill</b></td><td>Teaches Claude Code and other agent tools to take a slot first.</td></tr>
-  <tr><td><b>Optional hook</b></td><td>Blocks raw <code>adb</code> calls that have no slot. A guardrail, not a sandbox.</td></tr>
-</table>
-
-<h2 id="dashboard">Dashboard</h2>
 <figure class="shot">
-  <picture>
+  <a href="dashboard.html"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/dashboard-dark.png">
     <img src="art/dashboard-light.png" loading="lazy" width="3200" height="2600" alt="devq-live: three devices with holders and progress bars, a two-entry queue, a one-hour timeline, stats and the run log">
-  </picture>
+  </picture></a>
   <figcaption>devq-live with simulated data.</figcaption>
 </figure>
 
 <h2 id="next">Where next</h2>
 <ul class="cards">
-  <li><a href="commands.html"><b>Commands</b><span>Flags, exit codes, config.</span></a></li>
-  <li><a href="agents.html"><b>Agent setup</b><span>Instructions, skill and hook.</span></a></li>
-  <li><a href="dashboard.html"><b>Live dashboard</b><span>Run it as a Mac app, query the database.</span></a></li>
-  <li><a href="how-it-works.html"><b>How it works</b><span>The coordinator and the platforms.</span></a></li>
+  <li><a href="agents.html"><b>Agent setup</b><span>Skill, instructions and hook.</span></a></li>
+  <li><a href="commands.html"><b>Commands</b><span>Flags and exit codes.</span></a></li>
+  <li><a href="devices.html"><b>Devices and config</b><span>Android, iOS and static resources.</span></a></li>
+  <li><a href="dashboard.html"><b>Live dashboard</b><span>Install the app and read the screen.</span></a></li>
 </ul>

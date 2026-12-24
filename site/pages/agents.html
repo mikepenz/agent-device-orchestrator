@@ -1,8 +1,21 @@
 <h1>Agent setup</h1>
-<p class="lead">Three layers, use as many as you need: instructions, a skill, and a hook that enforces them.</p>
+<p class="lead">Start with the skill. Add the hook if agents still skip the queue.</p>
+
+<h2 id="skill">Skill</h2>
+<p>The skill teaches an agent when and how to use <code>devq</code>. For Claude Code:</p>
+<pre><code>devq skills add              # all projects
+devq skills add --project    # only this project</code></pre>
+<p>For another tool that reads skills, point it at that tool's skills folder:</p>
+<pre><code>devq skills add --dir &lt;path&gt;</code></pre>
+<p>Manage it later with:</p>
+<pre><code>devq skills list      # is it installed, outdated or edited?
+devq skills update    # refresh after updating devq
+devq skills remove</code></pre>
+<p>Copies you edited are left alone. Pass <code>--force</code> to <code>add</code> or <code>remove</code> to override that.</p>
+<p>The <a href="install.html#cli">Claude Code plugin</a> already includes the skill.</p>
 
 <h2 id="instructions">Instructions</h2>
-<p>Paste into <code>CLAUDE.md</code> or <code>AGENTS.md</code>.</p>
+<p>If your tool has no skills, paste this into <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</p>
 <pre><code>## Devices (devq)
 - Never touch an emulator, simulator or phone without a devq slot. Devices are shared with other agents.
 - Wrap device work: `devq run --agent &lt;name&gt; --purpose "&lt;why&gt;" --description "&lt;what&gt;" --expect &lt;d&gt; --max &lt;d&gt; -- &lt;cmd&gt;`
@@ -14,26 +27,37 @@
 - Set `--expect` to a realistic duration and `--max` to the longest you can tolerate. `--max` kills the command.
 - `devq status` shows who holds what.</code></pre>
 
-<h2 id="skill">Skill</h2>
-<p>The skill teaches Claude Code agents to use <code>devq</code> correctly. It ships inside the binary, so the installed copy always matches the CLI version.</p>
-<pre><code>devq skills add              # global: ~/.claude/skills/devq/SKILL.md
-devq skills add --project    # this project: ./.claude/skills/devq/SKILL.md
-devq skills add --dir &lt;path&gt; # other agent tools: &lt;path&gt;/devq/SKILL.md
-devq skills list             # not installed / installed / outdated / modified locally
-devq skills update           # refresh outdated copies (modified ones are skipped)
-devq skills remove           # delete an unmodified copy (--force for edited ones)</code></pre>
-
 <h2 id="hook">Enforcement hook</h2>
-<p>A skill is advisory, and terse prompts ("install the debug apk") often skip it. The optional hook blocks raw device commands that have no slot and tells the agent how to use <code>devq</code>.</p>
-<pre><code>devq hook install                       # global, Claude Code (--project, --dir &lt;PATH&gt;, --target claude|codex|gemini)
-devq hook install --deny-rules          # claude only: also add static permissions.deny backstop rules
-devq hook install --strict              # internal errors block instead of passing
-devq hook test "adb shell getprop"      # prints allow or deny (+ reason)
-devq hook uninstall                     # removes exactly what install added</code></pre>
+<p>Agents sometimes ignore a skill, especially on short prompts like "install the debug apk". The hook blocks device commands that have no slot, and tells the agent to use <code>devq</code>.</p>
+<pre><code>devq hook install                    # Claude Code, all projects
+devq hook install --project          # only this project
+devq hook install --target codex     # or gemini
+devq hook uninstall</code></pre>
+<p>See what it would do with a command:</p>
+<pre><code>devq hook test "adb shell getprop"</code></pre>
+
+<h3 class="sub">What it blocks</h3>
 <ul>
-  <li>It flags <code>adb</code> calls (except <code>devices</code>, <code>version</code>, <code>help</code>), <code>am instrument</code>, <code>gradlew ... connected*Test</code>, <code>emulator -avd</code>, <code>xcrun simctl</code> calls that touch a device and <code>xcodebuild test</code> on a simulator, including inside <code>sh -c</code>, pipes and <code>sudo</code>.</li>
-  <li>It allows a command under <code>devq run ... --</code>, or a call naming a device that has an active slot. <code>booted</code> and <code>all</code> are always blocked.</li>
-  <li>It fails open on internal errors unless <code>--strict</code>. Each block shows on the dashboard. About 17 ms per call.</li>
-  <li><b>A guardrail, not a sandbox.</b> Scripts that call adb internally, <code>$ADB</code> and gradle task abbreviations slip through.</li>
-  <li>Codex needs its hooks trusted once through <code>/hooks</code>. The Codex and Gemini formats are unverified against a live CLI.</li>
+  <li><code>adb</code>, except <code>devices</code>, <code>version</code> and <code>help</code></li>
+  <li><code>am instrument</code>, connected Gradle tests and <code>emulator -avd</code></li>
+  <li><code>xcrun simctl</code>, except <code>list</code>, <code>help</code>, <code>create</code> and <code>boot</code></li>
+  <li><code>xcodebuild test</code> on a simulator</li>
 </ul>
+<p>It also looks inside <code>sh -c</code>, pipes and <code>sudo</code>.</p>
+
+<h3 class="sub">What it allows</h3>
+<ul>
+  <li>Anything under <code>devq run … --</code></li>
+  <li>Commands that name a device with an active slot, such as <code>adb -s &lt;serial&gt;</code>. Set <code>DEVQ_AGENT</code> to require that the slot belongs to that agent.</li>
+</ul>
+<p>The simulator names <code>booted</code> and <code>all</code> are always blocked.</p>
+
+<h3 class="sub">Limits</h3>
+<ul>
+  <li><b>It is a guardrail, not a sandbox.</b> It misses scripts that call <code>adb</code> internally, <code>$ADB</code>, <code>$(which adb)</code> and Gradle abbreviations such as <code>cAT</code>.</li>
+  <li>If the hook itself fails, the command is allowed. Install with <code>--strict</code> to block instead.</li>
+  <li>For Claude Code, <code>--deny-rules</code> adds static deny rules as a backstop.</li>
+  <li>Codex asks you to trust the hook once, through <code>/hooks</code>.</li>
+  <li>The Codex and Gemini versions have not been tested against the real CLIs.</li>
+</ul>
+<p>Blocked commands show up on the <a href="dashboard.html">dashboard</a>.</p>

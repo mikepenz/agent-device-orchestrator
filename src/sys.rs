@@ -19,6 +19,11 @@ mod imp {
     use super::*;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
 
+    pub fn is_executable(p: &std::path::Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+
     pub fn pid_alive(pid: i64) -> bool {
         if pid <= 0 || pid > i32::MAX as i64 {
             return false;
@@ -101,6 +106,11 @@ mod imp {
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    /// Windows has no executable bit: the `.exe` name is what makes a file runnable.
+    pub fn is_executable(p: &std::path::Path) -> bool {
+        p.is_file()
+    }
 
     /// Alive = process exists and its exit code is 259 (`STILL_ACTIVE`; a process that really exits
     /// with 259 looks alive, a known Windows ambiguity). Access denied counts as alive (like EPERM).

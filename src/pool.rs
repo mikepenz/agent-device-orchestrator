@@ -1,10 +1,38 @@
 use crate::db::{self, Res};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
+use std::cell::{Cell, RefCell};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const SYNC_THROTTLE_MS: i64 = 3_000;
+/// `meta` keys: when each source was last listed successfully.
+pub const LISTED_ANDROID: &str = "listed_android";
+const LISTED_IOS: &str = "listed_ios";
+
+thread_local! {
+    /// When this devq last failed to list a source. Kept out of the database on purpose: a failure here
+    /// (no adb, a sandbox) must not stop another devq from listing.
+    static ADB_FAILED: RefCell<Option<(i64, AdbError)>> = const { RefCell::new(None) };
+    static SIMS_FAILED: Cell<Option<i64>> = const { Cell::new(None) };
+}
+
+/// Why the Android devices could not be listed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdbError {
+    NotFound,
+    Failed(String),
+}
+
+impl std::fmt::Display for AdbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AdbError::NotFound => f.write_str("adb not found on PATH, in ANDROID_HOME or in the default SDK folder"),
+            AdbError::Failed(why) => f.write_str(why),
+        }
+    }
+}
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -124,9 +152,31 @@ pub fn parse_simctl(out: &str) -> Option<Vec<(String, String)>> {
     Some(sims)
 }
 
-/// `None` when adb itself failed (spawn error / non-zero exit).
-fn adb_devices() -> Option<Vec<AdbDevice>> {
-    tool_output("adb", &["devices", "-l"]).map(|s| parse_adb(&s))
+/// `adb` from PATH, else from the Android SDK: a shell that only gets `platform-tools` from an
+/// interactive rc file (common for agents) has no `adb` on its PATH.
+fn find_adb(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let dir = |k| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let default_sdk = if cfg!(windows) {
+        dir("LOCALAPPDATA").map(|d| d.join("Android").join("Sdk"))
+    } else if cfg!(target_os = "macos") {
+        dir("HOME").map(|h| h.join("Library/Android/sdk"))
+    } else {
+        dir("HOME").map(|h| h.join("Android/Sdk"))
+    };
+    let sdks = [dir("ANDROID_HOME"), dir("ANDROID_SDK_ROOT"), default_sdk];
+    let path = env("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .chain(sdks.into_iter().flatten().map(|sdk| sdk.join("platform-tools")))
+        .map(|d| d.join(format!("adb{}", std::env::consts::EXE_SUFFIX)))
+        .find(|p| crate::sys::is_executable(p))
+}
+
+fn adb_devices() -> Result<Vec<AdbDevice>, AdbError> {
+    let adb = find_adb(|k| std::env::var_os(k)).ok_or(AdbError::NotFound)?;
+    tool_output(&adb, &["devices", "-l"])
+        .map(|s| parse_adb(&s))
+        .map_err(|why| AdbError::Failed(format!("`{} devices` {why}", adb.display())))
 }
 
 /// Booted iOS simulators. `None` off macOS, without Xcode, or when simctl failed.
@@ -135,17 +185,22 @@ fn ios_sims() -> Option<Vec<(String, String)>> {
         return None;
     }
     // `/usr/bin/xcrun` pops an "install developer tools" dialog on a Mac without them: ask first.
-    tool_output("xcode-select", &["-p"])?;
-    parse_simctl(&tool_output("xcrun", &["simctl", "list", "devices", "booted", "--json"])?)
+    tool_output("xcode-select", &["-p"]).ok()?;
+    parse_simctl(&tool_output("xcrun", &["simctl", "list", "devices", "booted", "--json"]).ok()?)
 }
 
-/// Stdout of a successful run, bounded to about 6s. `None` on spawn error, non-zero exit or timeout.
-fn tool_output(program: &str, args: &[&str]) -> Option<String> {
+/// Stdout of a successful run, bounded to about 6s. The error says how it failed.
+fn tool_output(program: impl AsRef<OsStr>, args: &[&str]) -> Result<String, String> {
     use std::io::Read;
     use std::process::Stdio;
-    let mut ch =
-        std::process::Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let mut out = ch.stdout.take()?;
+    let mut ch = std::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not be started: {e}"))?;
+    let mut out = ch.stdout.take().ok_or("has no stdout")?;
     // drain on a thread so a full pipe can't stall the child
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -154,31 +209,32 @@ fn tool_output(program: &str, args: &[&str]) -> Option<String> {
         let _ = tx.send(s);
     });
     let start = std::time::Instant::now();
-    let ok = loop {
+    let status = loop {
         match ch.try_wait() {
-            Ok(Some(st)) => break st.success(),
+            Ok(Some(st)) => break Some(st),
             Ok(None) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = ch.kill();
                 let _ = ch.wait();
-                break false;
+                break None;
             }
         }
     };
     // A daemon may inherit the pipe and keep it open: bounded wait, reader thread abandoned on timeout.
-    let s = rx.recv_timeout(Duration::from_secs(1)).ok()?;
-    ok.then_some(s)
+    let s = rx.recv_timeout(Duration::from_secs(1));
+    match status {
+        Some(st) if st.success() => s.map_err(|_| "did not close its output".into()),
+        Some(st) => Err(format!("failed ({st})")),
+        None => Err("timed out".into()),
+    }
 }
 
-/// One dashboard/status snapshot: optionally syncs devices (adb), grants due requests, returns the filtered state.
-/// The devq-live app passes `sync: false` so it never spawns adb; agents' devq commands keep devices fresh.
+/// One dashboard/status snapshot: grants due requests and returns the filtered state. It does not list
+/// devices: `devq status` calls [`sync`] first, and the devq-live app never spawns adb.
 /// Config is read per call, so edits apply without restart.
-pub fn snapshot(conn: &mut Connection, home: &Path, window: i64, sync_adb: bool) -> Res<serde_json::Value> {
+pub fn snapshot(conn: &mut Connection, home: &Path, window: i64) -> Res<serde_json::Value> {
     let cfg = load_config(home)?;
-    if sync_adb {
-        sync(conn, db::now_ms(), &cfg)?;
-    }
-    let now = db::now_ms(); // after sync (adb can be slow), right before the tx
+    let now = db::now_ms();
     let window = window.clamp(1, 604_800); // bounds write-lock time and response size
     let mut st = db::immediate(conn, |c| {
         db::tick(c, now)?;
@@ -188,22 +244,53 @@ pub fn snapshot(conn: &mut Connection, home: &Path, window: i64, sync_adb: bool)
     Ok(st)
 }
 
-/// Throttled (3s) sync of adb devices and iOS simulators. Call outside a transaction; it opens its own.
-pub fn sync(conn: &mut Connection, now: i64, cfg: &Config) -> Res<()> {
-    let last: Option<i64> = conn.query_row("SELECT v FROM meta WHERE k='last_sync'", [], |r| r.get(0)).ok();
-    if last.is_some_and(|l| now - l < SYNC_THROTTLE_MS && now >= l) {
-        return Ok(());
+/// Throttled (3s per source) sync of adb devices and iOS simulators. Call outside a transaction; it opens
+/// its own. Returns why the Android list could not be refreshed, if it could not.
+pub fn sync(conn: &mut Connection, now: i64, cfg: &Config) -> Res<Option<AdbError>> {
+    sync_with(conn, now, cfg, adb_devices, ios_sims)
+}
+
+fn sync_with(
+    conn: &mut Connection,
+    now: i64,
+    cfg: &Config,
+    adb: impl FnOnce() -> Result<Vec<AdbDevice>, AdbError>,
+    ios: impl FnOnce() -> Option<Vec<(String, String)>> + Send,
+) -> Res<Option<AdbError>> {
+    let recent = |t: i64| now >= t && now - t < SYNC_THROTTLE_MS;
+    let listed = |k: &str| conn.query_row("SELECT v FROM meta WHERE k=?", [k], |r| r.get(0)).ok().is_some_and(recent);
+    let adb_failed = ADB_FAILED.with_borrow(|f| f.clone()).filter(|f| recent(f.0)).map(|f| f.1);
+    let want_adb = adb_failed.is_none() && !listed(LISTED_ANDROID);
+    let want_ios = !SIMS_FAILED.get().is_some_and(recent) && !listed(LISTED_IOS);
+    if !want_adb && !want_ios {
+        return Ok(adb_failed);
     }
     // In parallel: one slow tool must not push a waiter's poll gap past the tick's liveness window.
     let (devs, sims) = std::thread::scope(|s| {
-        let sims = s.spawn(ios_sims);
-        (adb_devices(), sims.join().unwrap_or(None))
+        let sims = want_ios.then(|| s.spawn(ios));
+        (want_adb.then(adb), sims.and_then(|t| t.join().ok()).flatten())
     });
+    let (devs, error) = match devs {
+        Some(Ok(d)) => (Some(d), None),
+        Some(Err(e)) => (None, Some(e)),
+        None => (None, adb_failed),
+    };
+    if want_adb {
+        ADB_FAILED.set(error.clone().map(|e| (now, e)));
+    }
+    if want_ios {
+        SIMS_FAILED.set(sims.is_none().then_some(now));
+    }
     db::immediate(conn, |c| {
         apply(c, now, devs.as_deref(), sims.as_deref(), &cfg.pool)?;
-        c.execute("INSERT OR REPLACE INTO meta VALUES('last_sync',?)", [now])?;
+        for (key, ok) in [(LISTED_ANDROID, devs.is_some()), (LISTED_IOS, sims.is_some())] {
+            if ok {
+                c.execute("INSERT OR REPLACE INTO meta VALUES(?1,?2)", params![key, now])?;
+            }
+        }
         Ok(())
-    })
+    })?;
+    Ok(error)
 }
 
 /// Marks devices offline, then upserts allowed adb devices, iOS simulators and statics.
@@ -369,12 +456,80 @@ R5CT1234ABC            unauthorized transport_id:2\n\
             command: None,
         };
         db::enqueue(&conn, &s, db::now_ms()).unwrap();
-        let st = snapshot(&mut conn, &dir, 3600, true).unwrap();
+        sync(&mut conn, db::now_ms(), &load_config(&dir).unwrap()).unwrap();
+        let st = snapshot(&mut conn, &dir, 3600).unwrap();
         let rig = st["devices"].as_array().unwrap().iter().find(|d| d["serial"] == "rig-a").unwrap();
         assert_eq!(rig["slot"]["agent"], "a");
         std::fs::write(dir.join("config.toml"), "[pool]\nexcluded=[\"a\"]\n").unwrap();
-        assert!(snapshot(&mut conn, &dir, 3600, true).is_err());
+        assert!(snapshot(&mut conn, &dir, 3600).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adb_is_found_on_path_then_in_the_sdk() {
+        let root = std::env::temp_dir().join(format!("devq-adb-{}", std::process::id()));
+        let exe = format!("adb{}", std::env::consts::EXE_SUFFIX);
+        let install = |dir: &str| {
+            let p = root.join(dir).join(&exe);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        };
+        let home_sdk = if cfg!(windows) {
+            "home/Android/Sdk/platform-tools"
+        } else if cfg!(target_os = "macos") {
+            "home/Library/Android/sdk/platform-tools"
+        } else {
+            "home/Android/Sdk/platform-tools"
+        };
+        let find = |vars: &[(&str, &str)]| find_adb(|k| vars.iter().find(|v| v.0 == k).map(|v| root.join(v.1).into_os_string()));
+        let vars = [("PATH", "bin"), ("ANDROID_HOME", "sdk"), ("HOME", "home"), ("LOCALAPPDATA", "home")];
+        assert_eq!(find(&vars), None);
+        let by_default = install(home_sdk);
+        assert_eq!(find(&vars), Some(by_default));
+        let by_env = install("sdk/platform-tools");
+        assert_eq!(find(&vars), Some(by_env));
+        let on_path = install("bin");
+        assert_eq!(find(&vars), Some(on_path.clone()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&on_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_ne!(find(&vars), Some(on_path), "a file that cannot run is skipped");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_listing_keeps_states_and_does_not_throttle_others() {
+        let mut c = db::test_conn(&[]);
+        let cfg = Config::default();
+        let ok = || Ok(parse_adb(OUT));
+        let gone = || Err(AdbError::NotFound);
+        let unused = || -> Result<Vec<AdbDevice>, AdbError> { panic!("adb must not run while throttled") };
+        let listed_at =
+            |c: &Connection| -> Option<i64> { c.query_row("SELECT v FROM meta WHERE k=?", [LISTED_ANDROID], |r| r.get(0)).ok() };
+
+        assert_eq!(sync_with(&mut c, 10_000, &cfg, ok, || None).unwrap(), None);
+        assert_eq!(sync_with(&mut c, 11_000, &cfg, unused, || None).unwrap(), None);
+
+        assert_eq!(sync_with(&mut c, 20_000, &cfg, gone, || None).unwrap(), Some(AdbError::NotFound));
+        assert_eq!(listed_at(&c), Some(10_000), "a failure is not a listing");
+        let state: String = c.query_row("SELECT state FROM devices WHERE serial='emulator-5554'", [], |r| r.get(0)).unwrap();
+        assert_eq!(state, "online");
+        // the failing devq backs off and keeps reporting it
+        assert_eq!(sync_with(&mut c, 21_000, &cfg, unused, || None).unwrap(), Some(AdbError::NotFound));
+        // another devq (its own thread here) lists right away
+        std::thread::scope(|s| {
+            s.spawn(|| assert_eq!(sync_with(&mut c, 21_500, &cfg, || Ok(vec![]), || None).unwrap(), None)).join().unwrap();
+        });
+        assert_eq!(listed_at(&c), Some(21_500));
+        assert_eq!(sync_with(&mut c, 30_000, &cfg, ok, || None).unwrap(), None);
     }
 
     #[test]

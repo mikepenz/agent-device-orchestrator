@@ -10,7 +10,7 @@ use serde_json::Value;
 async fn state(window: i64) -> Result<Value, String> {
     let home = pool::try_devq_home()?;
     let mut conn = db::open(&home).map_err(|e| e.to_string())?;
-    pool::snapshot(&mut conn, &home, window, false).map_err(|e| e.to_string())
+    pool::snapshot(&mut conn, &home, window).map_err(|e| e.to_string())
 }
 
 #[cfg(any(unix, test))]

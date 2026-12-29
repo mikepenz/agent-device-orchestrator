@@ -120,6 +120,8 @@ The hook does not guard static resources, so taking a slot first is up to you.
 
 ## Troubleshooting
 
+A `devq: warning:` about `adb` means this call could not refresh the Android list, so `online` and `offline` may be wrong. Do not conclude that a device is disconnected. Tell the user what the warning says.
+
 | Exit | Meaning | Do this |
 |---|---|---|
 | 75 | `--wait` expired, still queued | Resume with `devq request --ticket <id>` at once, or use the loop block. |

@@ -222,9 +222,14 @@ fn acquire(a: &SlotArgs, wait: Option<Duration>, ticket: Option<i64>, holder: Op
         }
     };
     let start = std::time::Instant::now();
+    let mut warned = false;
     loop {
         let now = now_ms();
-        pool::sync(&mut conn, now, &cfg)?;
+        if let Some(e) = pool::sync(&mut conn, now, &cfg)? {
+            if !warned && a.platform.as_deref() != Some("ios") {
+                warned = warn_adb(&conn, &e, a.platform.as_deref() == Some("android"));
+            }
+        }
         let s = db::immediate(&mut conn, |c| {
             db::heartbeat(c, id, now)?;
             db::tick(c, now)?;
@@ -349,11 +354,40 @@ fn serial_width<'a>(serials: impl Iterator<Item = &'a str>) -> usize {
     serials.map(str::len).max().unwrap_or(0).max(20)
 }
 
+/// Why the Android list could not be refreshed and how old it is. `None` when that does not matter:
+/// no adb on a machine that never listed an Android device, unless Android is what was asked for.
+fn adb_warning(conn: &rusqlite::Connection, e: &pool::AdbError, wants_android: bool, now: i64) -> Option<String> {
+    let known = conn.query_row("SELECT 1 FROM devices WHERE kind='android' LIMIT 1", [], |_| Ok(())).is_ok();
+    let listed: Option<i64> = conn.query_row("SELECT v FROM meta WHERE k=?", [pool::LISTED_ANDROID], |r| r.get(0)).ok();
+    if *e == pool::AdbError::NotFound && !known && !wants_android {
+        return None;
+    }
+    let age = match listed {
+        Some(t) => format!("Android states are {} old", fmt_dur(now - t)),
+        None if known => "Android states are from an earlier run and may be wrong".into(),
+        None => "no Android devices can be listed".into(),
+    };
+    Some(format!("devq: warning: {e}; {age}"))
+}
+
+/// Prints [`adb_warning`] to stderr, so `--json` output stays clean. Returns whether it printed.
+fn warn_adb(conn: &rusqlite::Connection, e: &pool::AdbError, wants_android: bool) -> bool {
+    let w = adb_warning(conn, e, wants_android, now_ms());
+    if let Some(w) = &w {
+        eprintln!("{w}");
+    }
+    w.is_some()
+}
+
 fn status(json: bool) -> Res<()> {
     let home = pool::devq_home();
     let mut conn = db::open(&home)?;
+    let cfg = pool::load_config(&home)?;
+    if let Some(e) = pool::sync(&mut conn, now_ms(), &cfg)? {
+        warn_adb(&conn, &e, false);
+    }
     let now = now_ms();
-    let st = pool::snapshot(&mut conn, &home, 3600, true)?;
+    let st = pool::snapshot(&mut conn, &home, 3600)?;
     if json {
         println!("{st}");
         return Ok(());
@@ -401,7 +435,9 @@ fn devices(json: bool) -> Res<()> {
     let home = pool::devq_home();
     let cfg = pool::load_config(&home)?;
     let mut conn = db::open(&home)?;
-    pool::sync(&mut conn, now_ms(), &cfg)?;
+    if let Some(e) = pool::sync(&mut conn, now_ms(), &cfg)? {
+        warn_adb(&conn, &e, false);
+    }
     let mut st = conn.prepare("SELECT serial,kind,model,state FROM devices ORDER BY serial")?;
     let rows: Vec<(String, String, String, String)> = st
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
@@ -469,6 +505,23 @@ fn main() {
 #[cfg(test)]
 mod dur_tests {
     use super::*;
+
+    #[test]
+    fn adb_warning_says_how_old_the_list_is() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE devices(kind TEXT); CREATE TABLE meta(k TEXT PRIMARY KEY, v INTEGER)").unwrap();
+        let failed = pool::AdbError::Failed("`adb devices` timed out".into());
+        let gone = pool::AdbError::NotFound;
+        assert_eq!(adb_warning(&c, &gone, false, 0), None, "no Android here: stay quiet");
+        assert!(adb_warning(&c, &gone, true, 0).unwrap().ends_with("no Android devices can be listed"));
+        c.execute("INSERT INTO devices VALUES('android')", []).unwrap();
+        assert!(adb_warning(&c, &gone, false, 0).unwrap().contains("from an earlier run"));
+        c.execute("INSERT INTO meta VALUES(?,1000)", [pool::LISTED_ANDROID]).unwrap();
+        assert_eq!(
+            adb_warning(&c, &failed, false, 126_000).unwrap(),
+            "devq: warning: `adb devices` timed out; Android states are 2m 5s old"
+        );
+    }
 
     #[test]
     fn parse_and_format() {

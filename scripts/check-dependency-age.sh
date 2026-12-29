@@ -34,6 +34,7 @@ command -v curl >/dev/null || { echo "ERROR: curl is required"; exit 1; }
 # entry is deleted (see the expiry sweep below). The version it covered is past
 # the cooldown by then, so removal is the whole fix. Keep this list short.
 TEMP_ALLOW=(
+  "field-offset 0.3.8 2027-01-04  # 0.3.2-0.3.7 are yanked; 0.3.8 fixes a use-after-free (upstream issue 31)"
 )
 TODAY=$(date -u +%Y-%m-%d)
 is_temp_allowed() { # args: name version

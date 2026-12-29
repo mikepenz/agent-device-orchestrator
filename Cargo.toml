@@ -24,7 +24,7 @@ serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 toml = "=1.2.3"
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"
 signal-hook = "=0.4.6"
 
 [target.'cfg(windows)'.dependencies]
